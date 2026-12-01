@@ -192,8 +192,8 @@ receives that FAPL, reads its own keys from the extracted string, and
 similarly forwards the \texttt{underlying\_vfd.sec2} sub-table to the sec2
 configuration.  No VFD ever parses keys belonging to another VFD.
 
-\textbf{API note.}  VFDs do not use the \texttt{H5Z\_class3\_t.set\_config}
-callback defined in \SectionRef{sec:class3}; that callback is specific to I/O
+\textbf{API note.}  VFDs do not use the \texttt{H5Z\_class4\_t.set\_config}
+callback defined in \SectionRef{sec:class4}; that callback is specific to I/O
 filters.  VFD configuration strings are delivered via the
 \texttt{driver\_config\_str} field of \texttt{H5FD\_driver\_prop\_t} (defined
 in \texttt{H5FDprivate.h}), which is already present in the HDF5 library.
@@ -323,7 +323,7 @@ forwards the unparsed sub-expression string down the stack.
 
 \textbf{Schema isolation via AST lookup.}  TOML parsers (including the
 vendored tomlc17 subset) build a full recursive AST in a single pass, after
-which each VFD can locate the keys it recognises by name and extract the
+which each VFD can locate the keys it recognizes by name and extract the
 \texttt{underlying\_vfd} sub-table without scanning past unknown structure.
 Schema isolation is preserved --- each VFD reads only its own keys --- through
 named-key lookup over a complete AST.

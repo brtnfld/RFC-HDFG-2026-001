@@ -17,10 +17,11 @@ either a raw \texttt{cd\_values} array or a TOML inline table parameter
 string via a tagged union \texttt{H5Z\_params\_t}, resolving string parameters
 into standard \texttt{cd\_values} at configuration time. The parameter string
 format is a subset of the TOML v1.0.0 inline table syntax~\cite{toml10},
-parsed via a vendored subset of the tomlc17 library; this provides
+parsed once by the library with a vendored copy of the tomlc17 library and
+handed to the filter as a parsed configuration; this provides
 typed values (integer, float, boolean, string), nested configuration
 for future VOL and VFD use, and a stable externally-maintained grammar.
-Filters opt into string configuration via a new \texttt{H5Z\_class3\_t} plugin
+Filters opt into string configuration via a new \texttt{H5Z\_class4\_t} plugin
 class carrying optional \texttt{set\_config} and \texttt{get\_config}
 callbacks.  The existing \texttt{name} field is promoted from a free-form
 debug comment to a required canonical identifier, serving as both the stable
@@ -28,22 +29,24 @@ string name and the human-readable display label.  The library
 writes this name into the filter-pipeline message at filter-add time
 so tools can access it even when the plugin is not installed.
 The validated parameter string is itself persisted, in a canonical form
-guaranteed to be valid TOML v1.0.0, in a new
+guaranteed to be the body of a valid TOML v1.0.0 inline table, in a new
 version~3 of the filter-pipeline message, making configurations
 introspectable without the plugin and round-trippable without loss;
 \texttt{cd\_values} remain the filter-private execution encoding, with
 no cross-plugin packing convention required.  Version~3 encodes the
 string as one entry in a per-filter list of self-describing extension
 blocks, each carrying a type, a length, and a bit stating whether a
-reader that does not recognise it may skip it.  Planned follow-on work
+reader that does not recognize it may skip it.  Planned follow-on work
 --- the binary blob channel of RFC-HDFG-2026-003 and name-only pipeline
 entries --- therefore adds block types rather than message versions, and
 remains readable by libraries that ship only this RFC.
 Existing call sites compile and function without modification.  Pipelines
 configured without parameter strings continue to be written as version-2
-messages, byte-identical to pre-RFC output; pipelines carrying stored
-strings require version-3-aware readers unless the caller bounds the file
-format with \texttt{H5Pset\_libver\_bounds} (see \S\ref{sec:pline-v3}).
+messages, byte-identical to pre-RFC output, unless the file's low format
+bound is \texttt{H5F\_LIBVER\_V300} or later; pipelines carrying stored
+strings require version-3-aware readers, and creating one in a file whose
+format bound excludes version~3 fails rather than dropping the string
+(see \S\ref{sec:pline-v3}).
 \end{abstract}
 
 \vfill

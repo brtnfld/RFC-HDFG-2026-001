@@ -27,13 +27,17 @@ This design covers:
   filter configuration, including \texttt{H5Pappend\_filter},
   \texttt{H5Pmodify\_filter\_by\_idx}, and the \texttt{H5Z\_params\_t} tagged
   union type.
-\item A new version of the filter plugin class (\texttt{H5Z\_class3\_t}) with optional
-  string-configuration callbacks.
+\item A new version of the filter plugin class (\texttt{H5Z\_class4\_t},
+  version~4; HDF5~2.3.0 already uses \texttt{H5Z\_class3\_t}) with optional
+  string-configuration callbacks and an extended filter callback whose
+  execution context lets an opted-in filter read its configuration
+  directly, without a \texttt{cd\_values} encoding
+  (\SectionRef{sec:filter-ctx}).
 \item An on-disk format change: a new version~3 of the filter-pipeline
   object-header message (\texttt{H5O\_PLINE\_VERSION\_3},
   \SectionRef{sec:pline-v3}) that persists the validated parameter string
-  verbatim alongside \texttt{cd\_values}, gated by
-  \texttt{H5Pset\_libver\_bounds}.  Version~3 is defined as an extensible
+  verbatim alongside \texttt{cd\_values}, gated by the new
+  \texttt{H5F\_LIBVER\_V300} format bound.  Version~3 is defined as an extensible
   record: each entry ends in a list of typed, length-delimited extension
   blocks that unknown readers skip or reject by an explicit critical bit,
   so subsequent per-entry additions do not require a version~4

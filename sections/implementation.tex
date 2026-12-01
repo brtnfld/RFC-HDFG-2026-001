@@ -8,45 +8,51 @@
 \section{Built-in Filter Parameters}
 \label{sec:builtin-filters}
 
-Each built-in filter implements \texttt{set\_config} and \texttt{get\_config}
-so that the string API is fully functional without third-party plugins.
-The parameterless built-ins (shuffle, fletcher32, nbit) share a single
-trivial \texttt{set\_config} implementation that accepts \texttt{NULL}/empty
-input (setting \texttt{cd\_nelmts~=~0}) and rejects a non-empty parameter
-string with \texttt{H5E\_BADVALUE}, rather than each carrying its own
-copy of that logic or leaving the callback unset.
+Each built-in filter implements \texttt{set\_config}, so the string API is
+fully functional without third-party plugins.  Deflate, SZIP, and
+Scale-Offset also implement \texttt{get\_config}.  The parameterless
+built-ins (shuffle, fletcher32, nbit) share a single trivial
+\texttt{set\_config} that accepts an empty configuration (setting
+\texttt{cd\_nelmts~=~0}) and rejects any key with \texttt{H5E\_BADVALUE};
+they leave \texttt{get\_config} \texttt{NULL}, so introspection returns the
+raw \texttt{cd\_values=}\ldots{} fallback (e.g.\ \texttt{cd\_values=4} for
+shuffle after \texttt{set\_local}), or an empty string when the entry has no
+\texttt{cd\_values} (Fletcher32).
 
-For built-in filters that have dedicated \texttt{H5Pset\_*} functions with non-trivial
-validation logic (particularly SZIP and Scale-Offset), the \texttt{set\_config}
+Every built-in \texttt{set\_config} first rejects keys it does not recognize
+by calling the package-internal twin of \texttt{H5Zconfig\_validate\_keys}
+with its list of known keys, then reads values from the parsed
+\texttt{const H5Z\_config\_t~*} handle with the internal twins of the typed
+accessors (\SectionRef{sec:config-get-param}).  A callback failure is pushed
+as \texttt{H5E\_ARGS}/\texttt{H5E\_BADVALUE};
+\texttt{H5Pappend\_filter} adds \texttt{H5E\_PLINE}/\texttt{H5E\_CANTINIT}
+above it, so callers find \texttt{H5E\_BADVALUE} by walking the error stack.
+
+For built-in filters that have dedicated \texttt{H5Pset\_*} functions with
+non-trivial validation logic (SZIP and Scale-Offset), the \texttt{set\_config}
 callback does \emph{not} call the public setter.  Doing so would re-enter the
-property-list layer that invoked the callback in the first place, and the public
-setters take a \texttt{hid\_t} DCPL rather than the \texttt{cd\_values} array the
-callback must fill.  Instead, the validation logic in each such
-\texttt{H5Pset\_*} implementation is factored out into a package-internal static
-helper (e.g., an \texttt{H5Z\_\_szip\_parms\_check()} extracted from
-\texttt{H5Pset\_szip}), and both paths call that one helper.  The
-\texttt{set\_config} callback then writes \texttt{cd\_values} itself.  Sharing the
-helper---rather than either duplicating the checks or delegating to the public
-API---is what prevents divergence between the two configuration paths and
-ensures that validation constraints are applied consistently regardless of
-whether the filter was configured via \texttt{H5Pset\_szip} or
-\texttt{H5Pappend\_filter}.
-
-Throughout this section, ``does not call \texttt{H5Pset\_*}'' should be read in
-this sense: the public API is not invoked, but the validation rules it enforces
-are, via the shared helper.
+property-list layer that invoked the callback in the first place, and the
+public setters take a \texttt{hid\_t} DCPL rather than the \texttt{cd\_values}
+array the callback must fill.  The callback validates the values and writes
+\texttt{cd\_values} itself.  The two configuration paths must not diverge: for
+equivalent parameters, \texttt{set\_config} must store the same
+\texttt{cd\_values} and the same flags as the corresponding
+\texttt{H5Pset\_*} call, applying the same range checks and the same
+normalizations.  Factoring the checks into a package-internal helper shared
+by both paths is the recommended way to guarantee this.
 
 \verysubsection{Implementation note}
-Each built-in filter is converted to \texttt{H5Z\_class3\_t} in its existing
+Each built-in filter is converted to \texttt{H5Z\_class4\_t} in its existing
 source file (e.g., \texttt{H5Zdeflate.c}, \texttt{H5Zszip.c}), with
-\texttt{set\_config}, \texttt{get\_config}, and a short \texttt{description}
-string added to the struct definition.  The \texttt{description} is
-informational only (used by introspection tools; see
-\SectionRef{sec:class3-struct}) and is set to a one-line summary of the
+\texttt{set\_config}, \texttt{get\_config} where applicable, and a short
+\texttt{description} string added to the struct definition.  The
+\texttt{description} is informational only (used by introspection tools; see
+\SectionRef{sec:class4-struct}) and is set to a one-line summary of the
 algorithm (e.g., \texttt{"Deflate (zlib) general-purpose lossless
-compression"} for the deflate filter).  This is an entirely internal change;
-the existing \texttt{H5Zregister()} path (\SectionRef{sec:class3}) handles
-\texttt{H5Z\_class3\_t} registrations without modification.
+compression"} for the deflate filter).  This is an entirely internal change:
+the built-ins are registered through the internal \texttt{H5Z\_register4()},
+and the public \texttt{H5Zregister()} dispatches on the struct version
+(\SectionRef{sec:version-numbering}).
 
 \subsection{Deflate}
 
@@ -57,11 +63,11 @@ the existing \texttt{H5Zregister()} path (\SectionRef{sec:class3}) handles
 
 \subsection{Shuffle}
 
-No parameters. \texttt{params} should be \texttt{NULL}.
+No parameters.  The parameter string, if any, must be empty.
 
 \subsection{Fletcher32}
 
-No parameters. \texttt{params} should be \texttt{NULL}.
+No parameters.  The parameter string, if any, must be empty.
 
 \subsection{SZIP}
 
@@ -70,38 +76,44 @@ No parameters. \texttt{params} should be \texttt{NULL}.
   method. Value must be a quoted string.
 \item \texttt{pixels\_per\_block} (even integer 2--32, default 16): Pixels per block.
 \item The \texttt{set\_config} callback (\texttt{H5Z\_\_szip\_set\_config} in
-  \texttt{H5Zszip.c}) parses the parameter string directly using
-  \texttt{H5Zconfig\_get\_str} and \texttt{H5Zconfig\_get\_int}, validates the
-  values, translates \texttt{coding} into the appropriate option mask
+  \texttt{H5Zszip.c}) reads both keys from the parsed configuration,
+  checks that \texttt{pixels\_per\_block} is an even integer in
+  \texttt{[2,~32]}, translates \texttt{coding} into the option mask
   (\texttt{H5\_SZIP\_EC\_OPTION\_MASK} or \texttt{H5\_SZIP\_NN\_OPTION\_MASK}),
-  and populates \texttt{cd\_values} directly.  Validation checks that
-  \texttt{pixels\_per\_block} is an even integer in \texttt{[2,~32]}, by calling
-  the shared internal helper \texttt{H5Z\_\_szip\_parms\_check()} factored out of
-  \texttt{H5Pset\_szip} rather than the public \texttt{H5Pset\_szip} API itself.
+  and populates \texttt{cd\_values} directly.
+\item The stored \texttt{cd\_values} and flags must be identical to those
+  \texttt{H5Pset\_szip} produces for the same coding and block size.  The
+  callback must therefore apply \texttt{H5Pset\_szip}'s mask normalization
+  (set \texttt{H5\_SZIP\_ALLOW\_K13\_OPTION\_MASK} and
+  \texttt{H5\_SZIP\_RAW\_OPTION\_MASK}, clear
+  \texttt{H5\_SZIP\_CHIP\_OPTION\_MASK},
+  \texttt{H5\_SZIP\_LSB\_OPTION\_MASK} and
+  \texttt{H5\_SZIP\_MSB\_OPTION\_MASK}) and force
+  \texttt{H5Z\_FLAG\_OPTIONAL}, as \texttt{H5Pset\_szip} does.  Like
+  \texttt{H5Pset\_szip}, it fails with \texttt{H5E\_NOENCODER} when the
+  SZIP encoder is not available.
 \item Example: \texttt{coding = "entropy", pixels\_per\_block = 8}
 \end{itemize}
 
 \subsection{N-Bit}
 
-No user-facing parameters (derived from datatype). \texttt{params} should be
-\texttt{NULL}.
+No user-facing parameters (derived from datatype).  The parameter string, if
+any, must be empty.
 
 \subsection{Scale-Offset}
 
 \begin{itemize}
 \item \texttt{scale\_type} (\texttt{"float\_dscale"}, \texttt{"float\_escale"}, or
   \texttt{"int"}): Scale type. Required. Value must be a quoted string.
-\item \texttt{scale\_factor} (non-negative integer): Scale factor. Required.
+\item \texttt{scale\_factor} (integer in [0, \texttt{INT\_MAX}]): Scale
+  factor. Required.
 \item The \texttt{set\_config} callback (\texttt{H5Z\_\_scaleoffset\_set\_config}
-  in \texttt{H5Zscaleoffset.c}) parses the parameter string directly using
-  \texttt{H5Zconfig\_get\_str} and \texttt{H5Zconfig\_get\_int}, translates
-  \texttt{scale\_type} into the corresponding \texttt{H5Z\_SO\_*} enumerator,
-  validates that \texttt{scale\_factor} is non-negative---via the shared internal
-  helper \texttt{H5Z\_\_scaleoffset\_parms\_check()} factored out of
-  \texttt{H5Pset\_scaleoffset} rather than the public
-  \texttt{H5Pset\_scaleoffset} API itself---and populates \texttt{cd\_values}
-  directly.  The callback returns \texttt{H5E\_BADVALUE} if either key is
-  absent.
+  in \texttt{H5Zscaleoffset.c}) reads both keys from the parsed configuration,
+  translates \texttt{scale\_type} into the corresponding \texttt{H5Z\_SO\_*}
+  enumerator, checks that \texttt{scale\_factor} is in
+  [0, \texttt{INT\_MAX}], and populates \texttt{cd\_values} directly, with
+  the same result as \texttt{H5Pset\_scaleoffset}.  The callback returns
+  \texttt{H5E\_BADVALUE} if either key is absent.
 \item Example: \texttt{scale\_type = "float\_dscale", scale\_factor = 4}
 \end{itemize}
 
@@ -144,23 +156,29 @@ compressor = {name = "zlib", level = 6}, shuffle = 1, blocksize = 0
   \texttt{1}.
 \end{itemize}
 
-\noindent The \texttt{set\_config} callback reads the sub-compressor fields via
-dotted-key accessors:
+\noindent The \texttt{set\_config} callback rejects unknown keys, then reads
+the sub-compressor fields via dotted-key accessors on the parsed
+configuration handle:
 
 \begin{minted}{c}
-char   codec[32];
+static const char *const known[] = {"compressor.name", "compressor.level",
+                                    "shuffle", "blocksize", "nthreads", NULL};
+char    codec[32];
+size_t  codec_len = sizeof(codec);
 int64_t clevel, shuffle, blocksize, nthreads;
 
-H5Zconfig_get_str (params, "compressor.name",  codec, sizeof(codec));
-H5Zconfig_get_int (params, "compressor.level", &clevel);
-H5Zconfig_get_int (params, "shuffle",           &shuffle);
-H5Zconfig_get_int (params, "blocksize",         &blocksize);
-H5Zconfig_get_int (params, "nthreads",          &nthreads);
+if (H5Zconfig_validate_keys(config, known) < 0)
+    return -1;
+H5Zconfig_get_str (config, "compressor.name",  codec, &codec_len);
+H5Zconfig_get_int (config, "compressor.level", &clevel);
+H5Zconfig_get_int (config, "shuffle",           &shuffle);
+H5Zconfig_get_int (config, "blocksize",         &blocksize);
+H5Zconfig_get_int (config, "nthreads",          &nthreads);
 \end{minted}
 
 \noindent The same dotted-key form applies whether the caller wrote
 \texttt{compressor.name = "zlib"} or \texttt{compressor = \{name = "zlib"\}};
-the parser normalises both into the same key path before \texttt{set\_config}
+the parser normalizes both into the same key path before \texttt{set\_config}
 is invoked.
 
 
@@ -179,7 +197,12 @@ under the global API lock.
 
 The existing HDF5 global API lock serializes all public API entry points.
 This is sufficient to prevent concurrent plugin loading races from user-facing
-calls. No new locking mechanisms are introduced.
+calls. No new locking mechanisms are introduced.  Parameter-string parsing
+does not change the process locale: it switches the calling thread to the
+\texttt{"C"} numeric locale (\texttt{uselocale} or
+\texttt{\_configthreadlocale}) for the duration of the parse.  On platforms
+with neither (e.g.\ MinGW with \texttt{msvcrt}), it parses in the current
+locale.
 
 \verysubsection{Future-proofing note}
 When many threads simultaneously encounter an unknown filter ID at startup,
@@ -203,6 +226,11 @@ issue exists today when any rank fails to load a required plugin, and there
 are already several runtime-specific mechanisms (environment variables,
 plugin path configuration, dynamic library search order) that can cause
 per-rank divergence.
+
+The collective filtered read and write paths (\texttt{H5Dmpio.c}) pass the
+active DXPL, \texttt{scaled}, and \texttt{ndims} to the filter pipeline, so
+the extended filter callback (\SectionRef{sec:callback-specs}) receives the
+same context in parallel as in serial.
 
 An additional parallel-specific concern is that parameter string parsing is
 performed independently on every rank, even though the resulting
@@ -229,22 +257,22 @@ hand, so a per-rank difference in that conversion step propagates into
 \texttt{cd\_values} and causes a DCPL mismatch at the collective
 \texttt{H5Dcreate} call.  Applications running on heterogeneous clusters
 with floating-point filter parameters should obtain a single parsed DCPL on
-one rank and broadcast it to all others (e.g., via serialisation through
+one rank and broadcast it to all others (e.g., via serialization through
 \texttt{H5Pencode}/\texttt{H5Pdecode}) rather than having each rank
 independently invoke \texttt{H5Pappend\_filter}.
 
-\textbf{Note:} \texttt{H5Pdecode} reconstructs a DCPL from the serialised
+\textbf{Note:} \texttt{H5Pdecode} reconstructs a DCPL from the serialized
 bytes by copying the stored \texttt{cd\_values} directly; the filter's
 \texttt{set\_config} callback is not re-invoked.  The broadcast pattern is
 therefore safe on heterogeneous clusters: all ranks obtain an identical
 DCPL from the same binary buffer.
 
 \verysubsection{Diagnosing rank-inconsistent DCPLs}
-A DCPL mismatch across MPI ranks at \texttt{H5Dcreate} time produces an
-\texttt{H5E\_CANTCREATE} error in debug builds but can manifest as a hang
-or silent data corruption in optimised builds depending on the MPI
+The library does not compare DCPLs across ranks at \texttt{H5Dcreate}, in
+debug or production builds.  A rank-inconsistent DCPL is undefined behavior
+and can manifest as a hang or an inconsistent file, depending on the MPI
 implementation.  Applications can diagnose rank divergence manually:
-serialise the DCPL with \texttt{H5Pencode} on every rank, hash the result,
+serialize the DCPL with \texttt{H5Pencode} on every rank, hash the result,
 \texttt{MPI\_Allreduce} the hashes, and abort collectively before
 \texttt{H5Dcreate} if any hash differs.
 
@@ -268,52 +296,6 @@ with identical arguments; a failure on any rank is handled locally before
 any collective \texttt{H5Dcreate} is issued.  Applications that want to
 probe filter availability before committing to a DCPL configuration should
 call \texttt{H5Zfilter\_avail} first.
-
-\verysubsection{Per-dataset state in parallel}
-
-\texttt{init} runs inside \texttt{H5Dcreate} and \texttt{H5Dopen}, which
-are collective, so every rank builds its own state at the same point
-(\SectionRef{sec:filter-state}).  State is per process and never shared
-between ranks.  Because \texttt{init} may not modify the file, running it
-on every rank adds no metadata-cache operations and cannot desynchronize
-the ranks' caches.  The rule that it make the same HDF5 calls on every
-rank covers read-only calls too, such as opening a mask dataset, since
-those can be collective under \texttt{H5Pset\_all\_coll\_metadata\_ops}.
-One case can diverge: an \texttt{init} that fails at open on some ranks
-but not others (for example, a GPU missing on one node).  The open still
-succeeds everywhere; the affected ranks fail their first I/O through that
-entry, and a collective write then fails on those ranks, as it would
-today if one rank lacked the plugin.
-
-\subsection{Per-Dataset Filter State: Library Changes}
-\label{sec:impl-filter-state}
-
-\begin{itemize}
-\item \texttt{src/H5Zdevelop.h}: the \texttt{state} parameter on
-  \texttt{H5Z\_func2\_t}; \texttt{H5Z\_init\_func\_t} and
-  \texttt{H5Z\_term\_func\_t}; \texttt{init} and \texttt{term} appended to
-  \texttt{H5Z\_class3\_t} after \texttt{description}.
-\item \texttt{src/H5Zprivate.h}: \texttt{state} and \texttt{state\_status}
-  (none / ready / failed) on \texttt{H5Z\_filter\_info\_t}, so the state
-  travels with the dataset's own pipeline and \texttt{H5Z\_pipeline}
-  reaches it at every one of its call sites without new arguments.
-\item \texttt{src/H5Z.c}: \texttt{H5Z\_state\_init} (loads the plugin if
-  needed, runs \texttt{init} per entry; strict at create and copy, lenient
-  at open) and \texttt{H5Z\_state\_term}; \texttt{H5Z\_pipeline} passes the
-  entry's state and refuses to run an entry whose class has \texttt{init}
-  but whose state is not ready; \texttt{H5Z\_can\_apply\_direct} refuses
-  such classes for fractal heaps.
-\item \texttt{src/H5Dint.c}: \texttt{init} in \texttt{H5D\_\_create} before
-  \texttt{H5D\_\_update\_oh\_info}, whose early allocation filters fill
-  chunks; \texttt{init} in \texttt{H5D\_\_open\_oid} after the pipeline is
-  read; \texttt{term} in \texttt{H5D\_close} after the layout's chunk-cache
-  flush, and on the create/open failure paths.
-\item \texttt{src/H5Dchunk.c}: \texttt{H5D\_\_chunk\_copy} brackets the
-  variable-length/reference copy path with \texttt{init}/\texttt{term} on a
-  private copy of the pipeline.
-\item \texttt{src/H5Opline.c}: \texttt{H5O\_\_pline\_copy} clears the state
-  fields, so property lists and other copies never carry state.
-\end{itemize}
 
 \subsection{High-Level Language Binding Considerations (h5py, PyTables, etc.)}
 \label{sec:hll-bindings}
@@ -345,8 +327,9 @@ No changes to the VOL connector interface are required.
 \texttt{cd\_values} before modifying the DCPL, so the execution-relevant
 view seen by VOL connectors --- filter ID, flags, \texttt{cd\_values} via
 \texttt{H5Pget\_filter2} --- is identical to an entry set via
-\texttt{H5Pset\_filter}.  The DCPL additionally retains the parameter
-string (\SectionRef{sec:dcpl-retention}); connectors that serialise
+\texttt{H5Pset\_filter}, except that the entry also records the filter's
+registered name.  The DCPL additionally retains the parameter
+string (\SectionRef{sec:dcpl-retention}); connectors that serialize
 property lists via \texttt{H5Pencode}/\texttt{H5Pdecode} carry it
 transparently, and connectors that ignore it lose only introspection
 fidelity, not correctness.
@@ -386,39 +369,39 @@ Note: \texttt{mode} is a TOML string value here, so it must be quoted
 is rejected by the parser.
 
 The existing \texttt{UD=id,flags,...} syntax is extended to accept a parameter
-string in place of the raw \texttt{cd\_values} sequence when the filter is a v3
-plugin that implements \texttt{set\_config}. The \texttt{h5repack} parser detects
-whether the values following the flags field are a key=value string or a raw
-integer sequence and dispatches accordingly---calling \texttt{H5Pappend\_filter}
-with \texttt{H5Z\_PARAMS\_STR} for the string form and \texttt{H5Z\_PARAMS\_RAW}
-for the raw integer form.
+string in place of the \texttt{cd\_nelmts,v1,...} sequence for any filter whose
+class implements \texttt{set\_config} (a built-in or a v4 plugin).  The string
+form is selected when any character after the second comma is \texttt{=}; the
+ID and flags must be decimal digits.  The string form calls
+\texttt{H5Pappend\_filter} with an \texttt{H5Z\_PARAMS\_STRING} argument; the
+raw integer form still calls \texttt{H5Pset\_filter}, unchanged.  Because the
+first \texttt{:} in a \texttt{-f} argument ends the object list, a parameter
+string containing a colon requires the object-prefixed form
+(\texttt{/dset:UD=\ldots}).
 The old built-in aliases (\texttt{GZIP}, \texttt{SHUF}, \texttt{FLET}, \texttt{SOFF})
 continue to work unchanged.
 
-\verysubsection{Duplicate filter entries}
-HDF5 allows the same filter ID to appear more than once in a pipeline.
-When \texttt{h5repack} applies a \texttt{-f} specification that matches a
-filter already present in the source pipeline, it appends a new entry
-rather than replacing the existing one---this is the same behaviour as the
-existing \texttt{UD=} raw-integer form.  Pipeline ordering is fully
-preserved: entries are written to the output DCPL in the order they appear
-in the source pipeline, followed by any new entries added via \texttt{-f}.
-No new behaviour is introduced for this edge case.
+\verysubsection{Existing filters}
+When a \texttt{-f} specification applies to a dataset, \texttt{h5repack}
+removes the dataset's whole source pipeline and builds the output pipeline
+from the \texttt{-f} specifications alone, in command-line order.  This is the
+existing behavior for every \texttt{-f} form, and the string form inherits it.
+Datasets not named by any \texttt{-f} keep their source pipeline, including
+any stored configuration strings.
 
 \subsection{h5dump}
 
-The \texttt{PARAMS\_STRING} field is displayed only when \texttt{h5dump} is invoked
-with \texttt{-p} (the existing flag that enables display of filter and property
-details). Output without \texttt{-p} is unchanged. Because \texttt{PARAMS\_STRING} is
-gated behind \texttt{-p}, and because format changes of this kind have been
-accepted in prior major releases, no additional command-line flag is required.
+The \texttt{PARAMS\_STRING} and \texttt{DESCRIPTION} lines are displayed only
+when \texttt{h5dump} is invoked with the new \texttt{--filter-params} option
+(R27), which implies \texttt{-p}.  Output with \texttt{-p} alone, or with
+neither option, is unchanged.
 
-\verysubsection{Normative output format (with \texttt{-p})}
+\verysubsection{Normative output format (with \texttt{--filter-params})}
 
-When \texttt{-p} is active, for each filter in the pipeline, a
-\texttt{PARAMS\_STRING} line is appended immediately
-after the existing filter line, indented to the same level as other filter
-sub-fields:
+When \texttt{--filter-params} is active, for each filter in the pipeline
+whose parameter string is non-empty, a \texttt{PARAMS\_STRING} line is
+appended immediately after the existing filter line, indented to the same
+level as other filter sub-fields:
 
 \begin{verbatim}
     FILTERS {
@@ -435,35 +418,39 @@ precedence of \SectionRef{sec:introspection}: the configuration string
 stored in the version-3 pipeline message when present (exact, and
 displayable \emph{without loading the plugin}), otherwise the plugin's
 \texttt{get\_config} reconstruction, otherwise the raw \texttt{cd\_values}
-formatted as a colon-separated list.  \texttt{PARAMS\_STRING} is therefore
-displayed for every filter entry.  The value is enclosed in single
+formatted as \texttt{cd\_values=v1:v2:\ldots}.  An entry for which that
+yields an empty string (no stored string, no \texttt{get\_config}, and no
+\texttt{cd\_values}, e.g.\ Fletcher32) has no \texttt{PARAMS\_STRING} line.
+The value is enclosed in single
 quotes rather than double quotes: the value is TOML text, whose own string
 values are double-quoted (e.g. \texttt{mode = "rate"}), so wrapping in
-single quotes avoids escaping the common case. A TOML double-quoted string
-value may itself contain a literal single quote (e.g. \texttt{"it's"}); if
-the parameter string contains one, it is escaped as
-\texttt{\textbackslash\textquotesingle} in the h5dump output.
+single quotes avoids escaping the common case.  Because the string comes
+from the file, single quotes and backslashes in it are escaped as
+\texttt{\textbackslash\textquotesingle} and
+\texttt{\textbackslash\textbackslash}, and bytes below 0x20 or equal to 0x7F
+are printed as \texttt{\textbackslash x}\textit{HH}.
 
 The format change is confined to the \texttt{FILTERS} block; all other
-\texttt{h5dump} output is unaffected.
+\texttt{h5dump} output is unaffected.  The DDL grammar for these lines
+(\texttt{<filter\_extra>}) is in \texttt{docs/doxygen/dox/DDLBNF300.dox}.
 
 \verysubsection{Hexadecimal annotation of binary-exact floats}
 \label{sec:h5dump-hex-annotation}
 
-Canonicalisation preserves a float's \emph{value} exactly but not its text
-(\SectionRef{sec:config-canonical-form}): a caller who writes
-\texttt{accuracy = 0x1p-36} reads back
-\texttt{accuracy = 1.4551915228366852e-11}.  The decimal is unrecognisable
-as a power of two, which is the form a user tuning a
-quantising filter reasons in.  The original text cannot be carried in the
-stored bytes --- a conforming TOML parser discards comments, so a
-comment-aware reader and a stock one would derive different values from
-identical bytes --- so the rendering is produced at display time from the
-parsed \texttt{double}, and nothing is added to the file.
+Stored parameter strings are strict TOML~v1.0 inline-table bodies
+(\SectionRef{sec:config-canonical-form}), so a float is always written in
+decimal, and a power of two such as $2^{-36}$ appears as
+\texttt{accuracy = 1.4551915228366852e-11}.  The decimal is unrecognizable
+as a power of two, which is the form a user tuning a quantizing filter
+reasons in.  The hexadecimal spelling cannot be carried in the stored bytes
+--- hexadecimal float literals are not TOML, and stored strings contain no
+comments --- so it is produced at display time from the parsed
+\texttt{double}, and nothing is added to the file.
 
-When \texttt{-p} is active, \texttt{h5dump} appends a trailing comment
-naming each float in the parameter string whose value is a small multiple
-of a power of two:
+When \texttt{--filter-params} is active, \texttt{h5dump} prints a comment
+line, at the same indentation as \texttt{PARAMS\_STRING}, naming each float
+in the parameter string whose value is a small multiple of a power of two;
+several floats share one line (\texttt{\# a = 0x1p-3, b = 0x1p-4}):
 
 \begin{verbatim}
     FILTERS {
@@ -471,7 +458,7 @@ of a power of two:
         FILTER_ID 32013
         COMMENT zfp
         PARAMS_STRING 'mode = "accuracy", accuracy = 1.4551915228366852e-11'
-          # accuracy = 0x1p-36
+        # accuracy = 0x1p-36
       }
     }
 \end{verbatim}
@@ -488,17 +475,15 @@ of a power of two:
     fits in 13 bits --- equivalently, when the value is $m \cdot 2^{e}$ for
     an integer $m$ with $|m| < 2^{13}$, which is at most three hexadecimal
     fraction digits.  Annotating merely because the hex form is
-    \emph{shorter} than the canonical decimal is not the rule, and fails in
-    both directions.  Since the canonical decimal is itself the shortest
-    round-trip form (\SectionRef{sec:float-precision}), a length comparison
-    would \emph{miss} exactly the values this feature is for: \texttt{0.5},
-    \texttt{0.25}, and \texttt{3.0} all qualify under the 13-bit rule, but
-    their canonical decimals (\texttt{0.5}, \texttt{0.25}, \texttt{3.0}) are
-    already shorter than their hex spellings
+    \emph{shorter} than the decimal is not the rule, and fails in
+    both directions.  A length comparison would \emph{miss} exactly the
+    values this feature is for: \texttt{0.5}, \texttt{0.25}, and
+    \texttt{3.0} all qualify under the 13-bit rule, but their decimals
+    are already shorter than their hex spellings
     (\texttt{0x1p-1}, \texttt{0x1p-2}, \texttt{0x1.8p+1}), so a
     shorter-than-hex test would stay silent on all three.  Conversely, a
     value with no short binary structure at all can still have a hex form
-    shorter than its 17-digit canonical decimal by sheer coincidence of
+    shorter than a 17-digit decimal by sheer coincidence of
     digit patterns, without being a value a user reasons about in powers of
     two.  The 13-bit bound tests the value's structure directly and admits
     exactly the values this exists for --- exact powers of two, and simple
@@ -517,12 +502,10 @@ of a power of two:
     normalized leading digit, trailing zeros of the fraction removed, the
     fraction and its decimal point omitted entirely when zero, lowercase
     \texttt{0x} and \texttt{p}, and a signed exponent.
-  \item \textbf{Already-hexadecimal values are not annotated.}  A literal
-    the reader can already see in hexadecimal needs no second spelling.
-    This does not arise for a canonical stored string, which by
-    construction has no hex-float tokens left
-    (\SectionRef{sec:config-canonical-form}), but it does for a
-    \texttt{get\_config} reconstruction, which is not canonicalised.
+  \item \textbf{Already-hexadecimal tokens are skipped.}  Hexadecimal float
+    literals are rejected on input, so a stored string never contains one;
+    the scan skips such a token defensively, e.g.\ in output from a
+    nonconforming \texttt{get\_config}.
   \item \textbf{Scope.}  Display only.  The annotation never affects the
     stored bytes, \texttt{H5Pget\_filter\_params\_by\_idx}, or any value
     passed to \texttt{set\_config}, and its absence is never diagnostic ---
@@ -532,8 +515,8 @@ of a power of two:
     along with \texttt{PARAMS\_STRING} display, which this RFC does not
     propose for that tool.
   \item \textbf{Mechanism.}  The tool locates the floats by a lexical scan
-    of the parameter string, skipping quoted strings and comments exactly as
-    the hex-float rewrite does, and taking the preceding bare key --- dotted
+    of the parameter string, skipping quoted strings and comments, and
+    taking the preceding bare key --- dotted
     keys included --- as the name to echo.  No key-enumeration API is
     required, and none is proposed: the typed accessors
     (\texttt{H5Zconfig\_get\_double} and its siblings) are lookup-by-name,
@@ -550,25 +533,27 @@ $2^{-1074}$ annotates as \texttt{0x1p-1074} rather than the
 produces.  Both are exact; only the first is legible, and both re-read to the
 identical \texttt{double}.
 
-The reciprocal direction is the one that carries the workflow: hex-float
-literals are accepted on \emph{input} everywhere a parameter string is
-(\SectionRef{sec:float-precision}), including \texttt{h5repack~-f}, so a
-sweep can be driven directly from the shell without converting tolerances
-to decimal first:
+Hexadecimal float literals are not TOML and are rejected on input
+(\texttt{H5E\_BADVALUE}) everywhere a parameter string is accepted,
+including \texttt{h5repack~-f}.  A 17-significant-digit decimal denotes any
+\texttt{double} exactly, so a sweep over powers of two supplies the decimal
+spelling instead:
 
 \begin{verbatim}
     for exp in $(seq -1 -1 -64); do
-      h5repack -f "UD=32013,0,mode = \"accuracy\", accuracy = 0x1p$exp" \
+      acc=$(awk -v e="$exp" 'BEGIN { printf "%.17g", 2^e }')
+      h5repack -f "UD=32013,0,mode = \"accuracy\", accuracy = $acc" \
                in.h5 out_$exp.h5
     done
 \end{verbatim}
 
 \verysubsection{DESCRIPTION}
 
-When \texttt{-p} is active, a \texttt{DESCRIPTION} line is appended after
-\texttt{PARAMS\_STRING}, nested inside the entry of the filter it describes,
-for filters whose class registration supplies a non-NULL \texttt{description}
-(via \texttt{H5Zget\_filter\_class\_info}):
+When \texttt{--filter-params} is active, a \texttt{DESCRIPTION} line is
+appended after \texttt{PARAMS\_STRING} (and its hexadecimal annotation, if
+any), nested inside the entry of the filter it describes, for filters whose
+class registration supplies a non-NULL \texttt{description} (via
+\texttt{H5Zget\_filter\_class\_info}):
 
 \begin{verbatim}
     FILTERS {
@@ -577,22 +562,26 @@ for filters whose class registration supplies a non-NULL \texttt{description}
         COMMENT zfp
         PARAMS { ... }
         PARAMS_STRING 'mode="rate",rate=3.5'
+        # rate = 0x1.cp+1
         DESCRIPTION "ZFP compression"
       }
     }
 \end{verbatim}
 
-Unlike \texttt{COMMENT} (the filter's canonical name, which is persisted in
-the pipeline message and always displays) and \texttt{PARAMS\_STRING} (which
+Unlike \texttt{COMMENT} (the filter's name, which is persisted in the
+pipeline message and displays whenever the entry has a stored name; it is
+omitted when \texttt{H5Pget\_filter2} can report only the decimal filter
+ID) and \texttt{PARAMS\_STRING} (which
 falls back to a raw \texttt{cd\_values} listing when \texttt{get\_config} is
 unavailable), \texttt{DESCRIPTION} has no on-disk fallback: it is a
 best-effort, registry-sourced label read from the filter class's in-memory
 registration at the time \texttt{h5dump} runs. If the filter plugin is not
 registered or loadable on the machine running \texttt{h5dump}, the
-\texttt{DESCRIPTION} line is omitted entirely. Running \texttt{h5dump -p} on
-the same file on two machines -- one with the plugin installed, one without
--- can therefore produce different output for this line. Applications and
-scripts that parse \texttt{h5dump -p} output must treat \texttt{DESCRIPTION}
+\texttt{DESCRIPTION} line is omitted entirely. Running
+\texttt{h5dump --filter-params} on the same file on two machines -- one with
+the plugin installed, one without -- can therefore produce different output
+for this line. Applications and scripts that parse
+\texttt{h5dump --filter-params} output must treat \texttt{DESCRIPTION}
 as optional and machine-dependent, and should rely on \texttt{COMMENT}
 instead for a stable, plugin-independent label.
 
@@ -618,7 +607,7 @@ appropriate \texttt{H5Z\_params\_t} value and calls
    these helpers construct the struct by field assignment rather than
    using the H5Z_PARAMS_STR / H5Z_PARAMS_RAW compound-literal macros. */
 
-herr_t H5Pappend_filter_str_c(hid_t plist, H5Z_filter_t id,
+herr_t h5pappend_filter_str_c(hid_t plist, H5Z_filter_t id,
                                unsigned flags, const char *params)
 {
     H5Z_params_t p;
@@ -627,7 +616,7 @@ herr_t H5Pappend_filter_str_c(hid_t plist, H5Z_filter_t id,
     return H5Pappend_filter(plist, id, flags, &p);
 }
 
-herr_t H5Pappend_filter_raw_c(hid_t plist, H5Z_filter_t id,
+herr_t h5pappend_filter_raw_c(hid_t plist, H5Z_filter_t id,
                                unsigned flags, size_t cd_nelmts,
                                const unsigned *cd_values)
 {
@@ -653,7 +642,7 @@ INTERFACE h5pappend_filter_f
   MODULE PROCEDURE h5pappend_filter_raw_f   ! cd_values form
 END INTERFACE
 
-! String form -- wrapper calling H5Pappend_filter_str_c via internal INTERFACE
+! String form -- wrapper calling h5pappend_filter_str_c via internal INTERFACE
 SUBROUTINE h5pappend_filter_str_f(prp_id, filter, flags, params, hdferr)
   IMPLICIT NONE
   INTEGER(HID_T),   INTENT(IN)  :: prp_id
@@ -664,22 +653,22 @@ SUBROUTINE h5pappend_filter_str_f(prp_id, filter, flags, params, hdferr)
 
   CHARACTER(LEN=LEN_TRIM(params)+1, KIND=C_CHAR) :: c_params
   INTERFACE
-    INTEGER(C_INT) FUNCTION H5Pappend_filter_str_c( &
+    INTEGER(C_INT) FUNCTION h5pappend_filter_str_c( &
         plist_id, filter_c, flags_c, params_c) &
-        BIND(C, NAME='H5Pappend_filter_str_c')
+        BIND(C, NAME='h5pappend_filter_str_c')
       IMPORT :: HID_T, C_INT, C_CHAR
       INTEGER(HID_T), VALUE                            :: plist_id
       INTEGER(C_INT), VALUE                            :: filter_c  ! H5Z_filter_t
       INTEGER(C_INT), VALUE                            :: flags_c   ! unsigned
       CHARACTER(KIND=C_CHAR), DIMENSION(*), INTENT(IN) :: params_c
-    END FUNCTION H5Pappend_filter_str_c
+    END FUNCTION h5pappend_filter_str_c
   END INTERFACE
   c_params = TRIM(params)//C_NULL_CHAR
-  hdferr   = INT(H5Pappend_filter_str_c(prp_id, INT(filter,C_INT), &
+  hdferr   = INT(h5pappend_filter_str_c(prp_id, INT(filter,C_INT), &
                                         INT(flags,C_INT), c_params))
 END SUBROUTINE h5pappend_filter_str_f
 
-! Raw cd_values form -- wrapper calling H5Pappend_filter_raw_c
+! Raw cd_values form -- wrapper calling h5pappend_filter_raw_c
 SUBROUTINE h5pappend_filter_raw_f(prp_id, filter, flags, cd_nelmts, cd_values, hdferr)
   IMPLICIT NONE
   INTEGER(HID_T),  INTENT(IN)               :: prp_id
@@ -691,30 +680,24 @@ SUBROUTINE h5pappend_filter_raw_f(prp_id, filter, flags, cd_nelmts, cd_values, h
 
   ! Default-kind INTEGER is not necessarily C_INT (e.g. under -i8), so the
   ! array is converted element-wise rather than passed through.
-  INTEGER(C_INT), DIMENSION(:), ALLOCATABLE :: cd_values_c
+  INTEGER(C_INT), DIMENSION(MAX(cd_nelmts, 1_SIZE_T)) :: cd_values_c
   INTERFACE
-    INTEGER(C_INT) FUNCTION H5Pappend_filter_raw_c( &
+    INTEGER(C_INT) FUNCTION h5pappend_filter_raw_c( &
         plist_id, filter_c, flags_c, cd_nelmts_c, cd_vals) &
-        BIND(C, NAME='H5Pappend_filter_raw_c')
+        BIND(C, NAME='h5pappend_filter_raw_c')
       IMPORT :: HID_T, C_INT, SIZE_T
       INTEGER(HID_T), VALUE                    :: plist_id
       INTEGER(C_INT), VALUE                    :: filter_c  ! H5Z_filter_t
       INTEGER(C_INT), VALUE                    :: flags_c   ! unsigned
       INTEGER(SIZE_T), VALUE                   :: cd_nelmts_c
       INTEGER(C_INT), DIMENSION(*), INTENT(IN) :: cd_vals
-    END FUNCTION H5Pappend_filter_raw_c
+    END FUNCTION h5pappend_filter_raw_c
   END INTERFACE
 
-  ALLOCATE(cd_values_c(MAX(cd_nelmts,1_SIZE_T)), STAT=hdferr)
-  IF (hdferr /= 0) THEN
-     hdferr = -1
-     RETURN
-  END IF
   cd_values_c(1:cd_nelmts) = INT(cd_values(1:cd_nelmts), C_INT)
 
-  hdferr = INT(H5Pappend_filter_raw_c(prp_id, INT(filter,C_INT), &
+  hdferr = INT(h5pappend_filter_raw_c(prp_id, INT(filter,C_INT), &
                INT(flags,C_INT), cd_nelmts, cd_values_c))
-  DEALLOCATE(cd_values_c)
 END SUBROUTINE h5pappend_filter_raw_f
 \end{minted}
 
@@ -819,12 +802,9 @@ converted element-wise into an \texttt{INTEGER(C\_INT)} temporary rather than
 passed through --- an unadorned \texttt{INTEGER, DIMENSION(*)} actual argument
 would otherwise reach C as an array of the wrong element width, misreading
 every element after the first.  When default \texttt{INTEGER} already is
-\texttt{C\_INT} the conversion is a plain copy.  The temporary is
-\texttt{ALLOCATABLE} rather than an automatic array because \texttt{cd\_nelmts}
-is bounded only by \texttt{UINT16\_MAX}
-(\SectionRef{sec:callback-specs}); typical filters use fewer than a dozen
-elements, so the allocation is negligible against the surrounding property-list
-work.
+\texttt{C\_INT} the conversion is a plain copy.  The temporary is an
+automatic array of \texttt{MAX(cd\_nelmts,~1)} elements; typical filters use
+fewer than a dozen elements.
 
 \textbf{Range caveat.}  \texttt{cd\_values} elements are \texttt{unsigned int}
 in C, and Fortran cannot represent values above \texttt{HUGE(0)} in a
@@ -832,7 +812,7 @@ default-kind \texttt{INTEGER}.  Callers that need the full unsigned range ---
 for example a filter whose \texttt{cd\_values} carry the bit pattern of a
 \texttt{double} (\SectionRef{sec:cd-packing-convention}) --- pass those
 elements as negative two's-complement values, which reach C with the intended
-bit pattern.  This is pre-existing behaviour of
+bit pattern.  This is pre-existing behavior of
 \texttt{h5pset\_filter\_f} and is unchanged here; the string form
 (\texttt{h5pappend\_filter\_str\_f}) avoids the question entirely, which is
 the recommended path for Fortran callers.
@@ -840,7 +820,7 @@ the recommended path for Fortran callers.
 \verysubsection{Fortran string passing convention}
 Fortran \texttt{CHARACTER(LEN=*)} strings are not NUL-terminated; the
 compiler right-pads them with spaces to their declared length.  The C
-helper \texttt{H5Pappend\_filter\_str\_c} expects a NUL-terminated
+helper \texttt{h5pappend\_filter\_str\_c} expects a NUL-terminated
 \texttt{const char~*}.  The wrapper subroutine is responsible for trimming
 and appending \texttt{C\_NULL\_CHAR} before calling the C helper, following
 the same convention used throughout the existing HDF5 Fortran binding.
@@ -868,20 +848,19 @@ INTEGER(SIZE_T)       :: params_len
 
 CALL h5pcreate_f(H5P_DATASET_CREATE_F, plist, hdferr)
 
-! String form (generic resolves to h5pappend_filter_str_f)
-CALL h5pappend_filter_f(plist, H5Z_FILTER_DEFLATE_F, &
-                             H5Z_FLAG_MANDATORY_F,        &
+! String form (generic resolves to h5pappend_filter_str_f);
+! flags 0 = mandatory (there is no H5Z_FLAG_MANDATORY_F constant)
+CALL h5pappend_filter_f(plist, H5Z_FILTER_DEFLATE_F, 0, &
                              "level=6", hdferr)
 
 ! Raw cd_values form (generic resolves to h5pappend_filter_raw_f)
-CALL h5pappend_filter_f(plist, H5Z_FILTER_DEFLATE_F, &
-                             H5Z_FLAG_MANDATORY_F,        &
+CALL h5pappend_filter_f(plist, H5Z_FILTER_DEFLATE_F, 0, &
                              1_SIZE_T, cd_vals, hdferr)
 
 ! Introspection: read back entry 0's configuration string
 CALL h5pget_filter_params_by_idx_f(plist, 0, params, hdferr, params_len)
 IF (hdferr >= 0 .AND. params_len <= LEN(params)) &
-   WRITE(*,'(A)') "filter 0: "//TRIM(params)     ! -> level = 6
+   WRITE(*,'(A)') "filter 0: "//TRIM(params)     ! -> level=6
 \end{minted}
 
 
@@ -894,7 +873,7 @@ added to the existing \texttt{hdf.hdf5lib.H5} class:
 
 \begin{minted}{java}
 // String form
-public static native int H5Pappend_filter(
+public synchronized static int H5Pappend_filter(
     long   plist_id,
     int    filter_id,
     int    flags,
@@ -902,7 +881,7 @@ public static native int H5Pappend_filter(
 ) throws HDF5LibraryException;
 
 // Raw cd_values form (equivalent to existing H5Pset_filter)
-public static native int H5Pappend_filter(
+public synchronized static int H5Pappend_filter(
     long   plist_id,
     int    filter_id,
     int    flags,
@@ -910,18 +889,21 @@ public static native int H5Pappend_filter(
 ) throws HDF5LibraryException;
 \end{minted}
 
-Each JNI implementation (in \texttt{H5P.c} on the native side) constructs
-the appropriate \texttt{H5Z\_params\_t} value using \texttt{H5Z\_PARAMS\_STR}
-or \texttt{H5Z\_PARAMS\_RAW} and calls \texttt{H5Pappend\_filter}.
-The \texttt{String} overload converts the Java string to a NUL-terminated
-\texttt{const char~*} via \texttt{GetStringUTFChars} before constructing
-the \texttt{H5Z\_params\_t}.
+Each overload is a \texttt{synchronized} wrapper over a private native
+method (\texttt{H5Pappend\_filter\_str}, \texttt{H5Pappend\_filter\_raw})
+implemented in \texttt{java/src-jni/jni/h5pDCPLImp.c}, which fills
+\texttt{H5Z\_params\_t} field by field (the compound-literal macros are not
+used) and calls \texttt{H5Pappend\_filter}.  The \texttt{String} overload
+converts the Java string to a NUL-terminated \texttt{const char~*} via
+\texttt{GetStringUTFChars} before constructing the \texttt{H5Z\_params\_t}.
+The FFM binding (\texttt{java/hdf/hdf5lib/H5.java}) exposes the same
+signatures.
 
 The following additional method is added for pipeline introspection:
 
 \begin{minted}{java}
 // Wraps H5Pget_filter_params_by_idx
-public static native String H5Pget_filter_params_by_idx(
+public synchronized static native String H5Pget_filter_params_by_idx(
     long plist_id,
     int  filter_idx
 ) throws HDF5LibraryException;
@@ -952,10 +934,11 @@ H5.H5Pappend_filter(plist, HDF5Constants.H5Z_FILTER_DEFLATE,
 \texttt{H5Pmodify\_filter\_by\_idx} (\SectionRef{sec:modify-filter}) takes
 the same \texttt{H5Z\_params\_t} as \texttt{H5Pappend\_filter} and needs no
 new binding machinery.  Fortran gains
-\texttt{h5pmodify\_filter\_by\_idx\_f} as a generic interface over the same
-two specific procedures --- one per calling mode --- backed by two more
-thin \texttt{H5Zf.c} helpers built on the identical field-by-field struct
-construction shown above.  Java gains two overloads of
+\texttt{h5pmodify\_filter\_by\_idx\_f} as a generic interface over two
+specific procedures --- one per calling mode --- backed by two more thin
+\texttt{H5Zf.c} helpers (\texttt{h5pmodify\_filter\_by\_idx\_str\_c},
+\texttt{h5pmodify\_filter\_by\_idx\_raw\_c}) built on the identical
+field-by-field struct construction shown above.  Java gains two overloads of
 \texttt{H5Pmodify\_filter\_by\_idx}, taking a \texttt{String} and an
 \texttt{int[]} respectively, mirroring the \texttt{H5Pappend\_filter}
 overloads.  In both languages the additional argument relative to append is

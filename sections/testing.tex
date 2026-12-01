@@ -8,41 +8,45 @@
 \section{Compatibility}
 \label{sec:compatibility}
 
-\subsection{Semantic Change in \texttt{H5Z\_class3\_t}}
+\subsection{Semantic Change in \texttt{H5Z\_class4\_t}}
 \label{sec:name-semantic-change}
 
-Upgrading a filter plugin from \texttt{H5Z\_class2\_t} to \texttt{H5Z\_class3\_t}
-introduces no source-level incompatibility at existing \emph{call sites}
-(code that calls \texttt{H5Zregister} continues to compile and link without
-modification). However, the plugin binary itself \emph{is} binary incompatible:
-the plugin shared library must be recompiled against the new struct definition,
-and any existing binary that exports an \texttt{H5Z\_class2\_t} cannot simply be
-reused as an \texttt{H5Z\_class3\_t} plugin without recompilation. Plugin
-distributors must ship updated binaries.
+Upgrading a filter plugin from \texttt{H5Z\_class2\_t} or
+\texttt{H5Z\_class3\_t} to \texttt{H5Z\_class4\_t} introduces no
+source-level incompatibility at existing \emph{call sites} (code that calls
+\texttt{H5Zregister} continues to compile and link without modification).
+However, the plugin binary itself \emph{is} binary incompatible: the plugin
+shared library must be recompiled against the new struct definition, and its
+\texttt{filter} callback must be rewritten to the \texttt{H5Z\_func2\_t}
+signature.  An existing binary that exports an \texttt{H5Z\_class2\_t} or
+\texttt{H5Z\_class3\_t} cannot simply be reused as an \texttt{H5Z\_class4\_t}
+plugin without recompilation.  Plugin distributors must ship updated binaries.
 
-\texttt{H5Z\_class3\_t} keeps the \texttt{name} field at the same
-offset and type as in \texttt{H5Z\_class2\_t}, but strengthens its
-contract: in v3 \texttt{name} is required and must carry the filter's
-canonical name (a stable, unique string identifier).  Filters are
-still addressed by integer ID for programmatic dispatch (assigned by
-the HDF Group filter registry~\cite{hdf5registeredfilters}), but
-\texttt{name} now serves as both the canonical string identifier and
-the human-readable label returned by \texttt{H5Pget\_filter2}.  The
-library writes \texttt{name} into the filter-pipeline message's name
-slot at filter-add time --- the same on-disk slot v2 plugins use ---
-so the name persists in the file and is available to tools even when
-the plugin is not installed.  No trailing \texttt{cd\_values} slots
-are added.
+\texttt{H5Z\_class4\_t} keeps the \texttt{name} field at the same
+offset and type as in \texttt{H5Z\_class2\_t} and \texttt{H5Z\_class3\_t},
+but strengthens its contract: in v4 \texttt{name} is required and must
+carry the filter's canonical name (a stable, unique string identifier of at
+most 255 bytes from \texttt{[A-Za-z0-9\_.-]}, beginning with a letter, and
+not one of the reserved built-in names).  Filters are still addressed by
+integer ID for programmatic dispatch (assigned by the HDF Group filter
+registry~\cite{hdf5registeredfilters}), but \texttt{name} now serves as
+both the canonical string identifier and the human-readable label returned
+by \texttt{H5Pget\_filter2}.  The library writes \texttt{name} into the
+filter-pipeline message's name slot at filter-add time --- the same on-disk
+slot v2 plugins use --- so the name persists in the file and is available
+to tools even when the plugin is not installed.  No trailing
+\texttt{cd\_values} slots are added.
 
-\verysubsection{Before (v2): freeform debug comment}
-In \texttt{H5Z\_class2\_t}, the \texttt{name} field is documented as a ``Comment for
-debugging'' and is also user-visible through the \texttt{name[]} output parameter of
-\texttt{H5Pget\_filter2}. Existing plugins commonly populate this field with
-human-readable prose such as \texttt{"HDF5 ZFP filter, version 1.0.0 (rate,
-precision, and accuracy modes)"} or \texttt{"My Compression Library v2.3"}.
+\verysubsection{Before (v2/v3): freeform debug comment}
+In \texttt{H5Z\_class2\_t} and \texttt{H5Z\_class3\_t}, the \texttt{name}
+field is documented as a ``Comment for debugging'' and is also user-visible
+through the \texttt{name[]} output parameter of \texttt{H5Pget\_filter2}.
+Existing plugins commonly populate this field with human-readable prose such
+as \texttt{"HDF5 ZFP filter, version 1.0.0 (rate, precision, and accuracy
+modes)"} or \texttt{"My Compression Library v2.3"}.
 
-\verysubsection{After (v3): canonical name in the pipeline-message name slot}
-\texttt{H5Z\_class3\_t} keeps \texttt{name} but strengthens its
+\verysubsection{After (v4): canonical name in the pipeline-message name slot}
+\texttt{H5Z\_class4\_t} keeps \texttt{name} but strengthens its
 contract: it is now a required, stable, unique string identifier
 (e.g., \texttt{"zfp"}, \texttt{"blosc2"}) that doubles as the
 human-readable display label.  The library writes it into the
@@ -51,28 +55,34 @@ same on-disk slot v2 plugins have always used.  \texttt{cd\_values}
 is unchanged.
 
 \verysubsection{Impact on \texttt{H5Pget\_filter2}}
-For v3 plugins, \texttt{H5Pget\_filter2} returns the plugin's
-\texttt{name} from the runtime registry when the plugin is loaded.
-When the plugin is not loaded, it falls back to the name stored in
-the filter-pipeline message's name slot at filter-add time.  If
-neither is available, it falls back to the numeric filter ID
-formatted as a decimal string.
+\texttt{H5Pget\_filter2} returns, for a filter of any class, the name
+carried by the pipeline entry when there is one: \texttt{H5Pappend\_filter}
+copies the registered \texttt{name} into the entry, and a pipeline read from
+a file carries the name from the on-disk slot.  Otherwise it returns the
+registered class's \texttt{name}, and if neither is available, the numeric
+filter ID formatted as a decimal string.  A file written before a plugin's
+upgrade to v4 therefore keeps reporting the free-form name stored in it,
+even when the v4 plugin is loaded; the canonical name of a loaded filter is
+always available from \texttt{H5Zget\_filter\_class\_info}
+(\SectionRef{sec:H5Zget-filter-info2}).
 
 \verysubsection{Migration guidance}
 
 \begin{itemize}
-\item \textbf{Pick a stable canonical name.}  When upgrading to v3,
+\item \textbf{Pick a stable canonical name.}  When upgrading to v4,
   set \texttt{name} to a short, stable string identifier for the
   plugin class (e.g., \texttt{"zfp"}, \texttt{"blosc2"}).  Do not
   include version numbers, mode descriptors, or other variable
   content --- those belong in the configuration parameters surfaced by
   \texttt{H5Z\_get\_config\_func\_t}.  For example, a v2 plugin with
   \texttt{name = "HDF5 ZFP filter, version 1.0.0 (rate mode)"} should
-  become a v3 plugin with \texttt{name = "zfp"}.
+  become a v4 plugin with \texttt{name = "zfp"}.
 \item \textbf{No action required for consumers of \texttt{H5Pget\_filter2}
   that display the string verbatim:} These applications continue to
-  function correctly; the displayed string is now the plugin's
-  canonical name.
+  function correctly.  For pipelines built or written with the v4 plugin
+  the displayed string is the plugin's canonical name; for older files it
+  is the name stored in the file.  Consumers that need the canonical name
+  regardless of file age query \texttt{H5Zget\_filter\_class\_info}.
 \end{itemize}
 
 \subsection{On-Disk Format}
@@ -82,16 +92,22 @@ This RFC introduces a versioned, opt-in on-disk format change
 strings --- including everything written through \texttt{H5Pset\_filter}
 and the raw \texttt{cd\_values} form of \texttt{H5Pappend\_filter} ---
 continue to be written as \texttt{H5O\_PLINE\_VERSION\_2} messages,
-byte-identical to pre-RFC output at any libver bound.  Pipelines carrying
+byte-identical to pre-RFC output, unless the file's libver \emph{low} bound
+is \texttt{H5F\_LIBVER\_V300} or later (including
+\texttt{H5F\_LIBVER\_LATEST}), in which case the standard low-bound upgrade
+writes version~3 with every \texttt{ext\_count} zero.  Pipelines carrying
 stored configuration strings are written as \texttt{H5O\_PLINE\_VERSION\_3}
 messages, which persist each entry's parameter string, in the canonical
 form of \SectionRef{sec:config-canonical-form}, alongside
 \texttt{cd\_values}; libraries predating version~3 reject such messages
-with a clear dataset-open error, and callers who need old-reader
-compatibility bound the file format with \texttt{H5Pset\_libver\_bounds},
-which reverts to version-2 output without the strings.  Because the
-string is stored directly, no typed per-slot tagging of \texttt{cd\_values}
-is needed; the previously considered type-tag extension is superseded
+with a clear dataset-open error.  A file whose libver upper bound is below
+\texttt{H5F\_LIBVER\_V300} cannot hold a stored string: \texttt{H5Dcreate},
+\texttt{H5Dcreate\_anon}, and \texttt{H5Ocopy} into it fail with
+\texttt{H5E\_BADRANGE} rather than drop the string, and callers who need
+old-reader compatibility configure the filter with the raw
+\texttt{H5Z\_PARAMS\_CDVALUES} form.  Because the string is stored
+directly, no typed per-slot tagging of \texttt{cd\_values} is needed; the
+previously considered type-tag extension is superseded
 (\SectionRef{sec:type-tags-superseded}).
 
 Version~3 is itself extensible: each entry ends in a list of typed,
@@ -107,21 +123,27 @@ lack.
 
 \subsection{Source Compatibility}
 
-All existing public APIs are unchanged and not deprecated. Application code
-using \texttt{H5Pset\_filter} continues to compile and function without modification.
+All existing public APIs remain and none is deprecated.  Application code
+using \texttt{H5Pset\_filter} continues to compile and function without
+modification.  One observable behavior changes: \texttt{H5Pget\_filter2}
+now returns the decimal filter ID (e.g., \texttt{"800"}), rather than an
+empty string, for a pipeline entry that has no stored name and whose filter
+is not registered.
 
 \subsection{Binary / ABI Compatibility}
 
-\texttt{H5Z\_class3\_t} is a new type, not a modification of \texttt{H5Z\_class2\_t}. New
-functions are added to the public API. This is an API extension, not a
-breaking change. A shared library minor version bump is appropriate.
+\texttt{H5Z\_class4\_t} is a new type, not a modification of
+\texttt{H5Z\_class2\_t} or \texttt{H5Z\_class3\_t}.  New functions are
+added to the public API.  This is an API extension, not a breaking change.
+A shared library minor version bump is appropriate.
 
 \subsection{Plugin Compatibility}
 
-Existing \texttt{H5Z\_class2\_t} plugins load and function without modification. They
-can be used with the new API only via numeric ID with a raw \texttt{cd\_values}
-parameter, or if they require no parameters. Plugin authors can upgrade to
-\texttt{H5Z\_class3\_t} at their discretion.
+Existing \texttt{H5Z\_class1\_t}, \texttt{H5Z\_class2\_t}, and
+\texttt{H5Z\_class3\_t} plugins load and function without modification.
+They can be used with the new API only via numeric ID with a raw
+\texttt{cd\_values} parameter, or with an empty parameter string.  Plugin
+authors can upgrade to \texttt{H5Z\_class4\_t} at their discretion.
 
 
 %% ======================================================================
@@ -132,33 +154,34 @@ parameter, or if they require no parameters. Plugin authors can upgrade to
 
 \verysubsection{Two-pass \texttt{set\_config} developer error}
 The two-pass size-query protocol requires \texttt{set\_config} to report the
-same \texttt{cd\_nelmts} on both invocations.  A developer who uses stateful
-parsing (e.g., \texttt{strtok} on a modified copy of the string, or a
-scan-forward pointer that is not reset) may produce a different count on the
-second pass, triggering a library error or, in the worst case, a buffer
-overrun before the library's second-pass capacity check catches it.
+same \texttt{cd\_nelmts} on both invocations.  The library parses the
+string once and passes the same \texttt{H5Z\_config\_t} handle to both
+passes, but a callback whose count depends on its own state (e.g., a
+static counter, or a lookup whose result it caches between calls) may
+still produce a different count on the second pass.
 Mitigation: the library enforces the invariant by comparing first-pass and
-second-pass \texttt{cd\_nelmts} and rejecting mismatches; the
-\texttt{set\_config} template in \SectionRef{sec:set-config-template}
-demonstrates the safe pattern; and the callback contract tests
-(\texttt{cb-02}, \texttt{cb-03}) exercise mismatch detection.  Documentation
-in \texttt{H5Zdevelop.h} explicitly warns against stateful parsing.
+second-pass \texttt{cd\_nelmts} and rejecting mismatches, and it sizes the
+second-pass buffer from the first-pass count, so a mismatch is caught
+rather than overrunning the buffer; the \texttt{set\_config} template in
+\SectionRef{sec:set-config-template} demonstrates the safe pattern; and the
+callback contract tests (\texttt{cb-02}, \texttt{cb-03}) exercise mismatch
+detection.  Documentation in \texttt{H5Zdevelop.h} states that
+\texttt{*cd\_nelmts} must be left unchanged on the populate call.
 
 \verysubsection{Lossy round-trip expectations (fallback paths only)}
-For pipelines configured through the string API and written without a
-restrictive libver bound, \texttt{H5Pget\_filter\_params\_by\_idx} returns
-the stored string byte-for-byte, so strict string equality after a
-set-then-get round trip \emph{does} hold --- against the \emph{canonical
-form} of the input (\SectionRef{sec:config-canonical-form}), which differs
-from the caller's literal text only when that text carried outer braces or
-a hex-float literal.  This RFC's primary path has no lossy round-trip, and
-because the canonical form is a fixed point, a second set-then-get cycle
-returns the identical bytes.  The residual risk is confined to the fallback
-paths: entries configured via raw \texttt{cd\_values}, pre-RFC files, and
-files written under a libver bound that forced the version-2 message.
+For pipelines configured through the string API,
+\texttt{H5Pget\_filter\_params\_by\_idx} returns the stored string
+byte-for-byte, so strict string equality after a set-then-get round trip
+\emph{does} hold --- against the \emph{canonical form} of the input
+(\SectionRef{sec:config-canonical-form}), which differs from the caller's
+literal text only when that text carried outer braces or whitespace around
+them.  This RFC's primary path has no lossy round-trip, and because the
+canonical form is a fixed point, a second set-then-get cycle returns the
+identical bytes.  The residual risk is confined to the fallback paths:
+entries configured via raw \texttt{cd\_values} and pre-RFC files.
 There, \texttt{get\_config} reconstructs the string from
 \texttt{cd\_values}, which is a lossy encoding for floating-point
-parameters (e.g., a \texttt{double} rate quantised through
+parameters (e.g., a \texttt{double} rate quantized through
 \texttt{unsigned int} slots), so the reconstructed string $s'$ may differ
 from $s$ in decimal representation even when the configuration is
 semantically identical.  The introspection note in
@@ -176,20 +199,25 @@ constitutes a specification the library must support indefinitely. Future
 grammar extensions are backward-compatible: any string valid under the current
 grammar remains valid with the same semantics under future grammars. The
 semicolon is reserved in anticipation of a possible pipeline-string extension.
+The vendored parser implements TOML~v1.1 relaxations (comments, trailing
+commas, and newlines inside inline tables, among others) that the accepted
+language excludes; the library must reject them, so that a parser upgrade
+cannot silently widen the grammar and stored strings stay readable by a
+TOML~v1.0.0 parser.
 
 \verysubsection{Plugin adoption}
 The value of the string API scales with the number of
-filters that implement \texttt{set\_config}. If adoption is slow, v2 plugins can only
-be used via the existing \texttt{H5Pset\_filter} API. Clear documentation and a low
-barrier to v3 adoption mitigate this.
+filters that implement \texttt{set\_config}. If adoption is slow, v1--v3 plugins
+can only be used via the existing \texttt{H5Pset\_filter} API. Clear documentation
+and a low barrier to v4 adoption mitigate this.
 
 \verysubsection{Parsing overhead for small-data workloads}
 The string API adds parsing cost at \texttt{H5Pappend\_filter} call time:
-one linear pass over the parameter string (bounded by
+one parse of the parameter string (bounded by
 \texttt{H5Z\_CONFIG\_STRING\_MAX} = 4096~bytes) per filter, followed by two
-invocations of the \texttt{set\_config} callback (the two-pass size-query
-protocol). For typical scientific workloads where dataset creation is
-infrequent relative to I/O, this overhead is negligible.
+invocations of the \texttt{set\_config} callback on the parsed handle (the
+two-pass size-query protocol). For typical scientific workloads where dataset
+creation is infrequent relative to I/O, this overhead is negligible.
 
 In ``small data'' workloads that create thousands of lightweight datasets in a
 tight loop, the per-dataset overhead of string parsing could become measurable,
@@ -202,17 +230,17 @@ same filter pipeline repeatedly should construct the DCPL once using
 calls, avoiding repeated parsing. This is already the recommended practice for
 \texttt{H5Pset\_filter} and does not change with the new API.
 
-\noindent\textbf{Decision:} The raw-string callback interface is retained.
-\texttt{set\_config} receives the parameter string as \texttt{const char
-*params} and uses the typed \texttt{H5Zconfig\_get\_*} accessors
-(\SectionRef{sec:config-get-param}) for key lookup.  Parsing
-overhead is negligible: a typical filter string is under 100~bytes with
-fewer than five keys, making two-pass parsing cost microseconds against a
-millisecond dataset-creation operation.  Switching to a tokenized interface
-would change the \texttt{H5Z\_set\_config\_func\_t} ABI, burden plugin
-authors with a new token-array API, and foreclose future flexibility.
-If parsing ever becomes measurable, token caching can be added inside the
-library transparently without changing the callback interface.
+\noindent\textbf{Decision:} The library parses the parameter string once and
+passes \texttt{set\_config} a parsed, library-owned
+\texttt{const H5Z\_config\_t *} handle, read with the typed
+\texttt{H5Zconfig\_*} accessors (\SectionRef{sec:config-get-param}).  Both
+passes of the two-pass protocol receive the same handle, so the string is
+never parsed twice, and plugin authors never see the raw string or a token
+array.  This adopts pre-tokenization in the form of a parsed handle.
+Because \texttt{H5Z\_set\_config\_func\_t} is new in 3.0, taking a handle
+rather than a string carries no compatibility cost, and because the handle
+is opaque, its internal representation can change without changing that
+ABI.
 
 
 %% ======================================================================
@@ -230,8 +258,9 @@ for the test matrix; the actual test suite may group them differently.
 
 \noindent The parameter string parser (\SectionRef{sec:param-overview}) is the
 lowest-level component and is exercised independently of any filter
-registration.  Tests invoke the typed accessor functions
-(\SectionRef{sec:config-get-param}) directly with hand-crafted strings.
+registration.  Tests parse hand-crafted strings with \texttt{H5Zconfig\_parse},
+call the typed accessor functions (\SectionRef{sec:config-get-param}) on the
+resulting handle, and free it with \texttt{H5Zconfig\_close}.
 
 \verysubsection{Valid inputs}
 
@@ -241,18 +270,19 @@ and writes the decoded value through its output parameter
 Unless noted otherwise, ``returns \emph{X}'' below is shorthand for ``the
 call returns positive (found) and writes \emph{X}'' to the output
 parameter --- e.g., \texttt{H5Zconfig\_get\_int} returns \texttt{6}'' means
-\texttt{H5Zconfig\_get\_int(params, key, \&out)} returns a positive
+\texttt{H5Zconfig\_get\_int(config, key, \&out)} returns a positive
 \texttt{htri\_t} with \texttt{out~==~6}.  parse-04 and parse-09 are the
 exception: there they report the \texttt{htri\_t} return value itself
 (\texttt{0}, absent), since no output value exists in that case.
 
-\begin{center}
+\begingroup
 \small
 \renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash\hsize=0.7\hsize}X>{\raggedright\arraybackslash\hsize=1.3\hsize}X}
+\begin{xltabular}{\textwidth}{l>{\raggedright\arraybackslash\hsize=0.7\hsize}X>{\raggedright\arraybackslash\hsize=1.3\hsize}X}
 \toprule
 \textbf{Test ID} & \textbf{Input} & \textbf{Expected result} \\
 \midrule
+\endhead
 \texttt{parse-01} & \texttt{level = 6}
   & \texttt{H5Zconfig\_get\_int} returns \texttt{6} \\
 \texttt{parse-02} & \texttt{mode = "rate", rate = 3.5}
@@ -260,7 +290,7 @@ exception: there they report the \texttt{htri\_t} return value itself
 \texttt{parse-03} & \texttt{fast\_mode = true, level = 6}
   & \texttt{H5Zconfig\_get\_bool} returns \texttt{TRUE}; \texttt{H5Zconfig\_get\_int} returns \texttt{6} \\
 \texttt{parse-04} & \texttt{NULL}
-  & valid; zero parameters; all accessors return \texttt{0} (absent) \\
+  & valid; a handle with zero parameters; all accessors return \texttt{0} (absent) \\
 \texttt{parse-05} & \texttt{""}
   & valid; zero parameters \\
 \texttt{parse-06} & \texttt{path = "/data/run\_1,v2/dict.bin"}
@@ -270,7 +300,7 @@ exception: there they report the \texttt{htri\_t} return value itself
 \texttt{parse-08} & \texttt{\ \ level\ \ =\ \ 6\ \ }
   & whitespace stripped; \texttt{H5Zconfig\_get\_int} returns \texttt{6} \\
 \texttt{parse-09} & \texttt{LEVEL = 6}
-  & valid TOML; but \texttt{H5Zconfig\_get\_int(params, "level", \ldots)} returns
+  & valid TOML; but \texttt{H5Zconfig\_get\_int(config, "level", \ldots)} returns
   \texttt{0} (absent) --- keys are case-sensitive, so \texttt{LEVEL} does not
   match \texttt{level} \\
 \texttt{parse-10} & \texttt{name = 'hello world'}
@@ -283,47 +313,93 @@ exception: there they report the \texttt{htri\_t} return value itself
   & dotted keys; equivalent to parse-12 \\
 \texttt{parse-14} & \texttt{rate = -3.5}
   & negative float; \texttt{H5Zconfig\_get\_double} returns \texttt{-3.5} \\
+\texttt{parse-15} & \texttt{data = [1, 2, 3]}
+  & valid TOML; parses, counts as one leaf key; \texttt{H5Zconfig\_has\_key} returns positive, and \texttt{H5Zconfig\_get\_int} on \texttt{data} fails with a type mismatch (no accessor returns arrays) \\
+\texttt{parse-16} & \texttt{d = 1979-05-27, m = """abc"""}
+  & date-time and multi-line string values are valid TOML~v1.0.0 and parse; no typed accessor returns them \\
 \bottomrule
-\end{tabularx}
-\end{center}
+\end{xltabular}
+\endgroup
 
 \verysubsection{Malformed inputs (must return \texttt{H5E\_BADVALUE})}
 
-\begin{center}
+Unless the row says otherwise, \texttt{H5Zconfig\_parse} fails.
+
+\begingroup
 \small
 \renewcommand{\arraystretch}{1.25}
-\begin{tabularx}{\textwidth}{lX}
+\begin{xltabular}{\textwidth}{lX}
 \toprule
 \textbf{Test ID} & \textbf{Input and reason for rejection} \\
 \midrule
-\texttt{parse-E01} & \texttt{level = "rate"} passed to \texttt{H5Zconfig\_get\_int} --- type mismatch \\
+\endhead
+\texttt{parse-E01} & \texttt{level = "rate"} passed to \texttt{H5Zconfig\_get\_int} --- type mismatch (parsing succeeds; the accessor fails) \\
 \texttt{parse-E02} & \texttt{level = 6, level = 6} --- duplicate key \\
 \texttt{parse-E03} & \texttt{path = "/no/closing/quote} --- unbalanced double-quote \\
 \texttt{parse-E04} & String longer than \texttt{H5Z\_CONFIG\_STRING\_MAX} (4096) bytes --- exceeds maximum \\
-\texttt{parse-E05} & String with more than \texttt{H5Z\_CONFIG\_MAX\_PARAMS} (64) top-level keys --- exceeds maximum \\
-\texttt{parse-E06} & \texttt{rate = inf} --- special float value rejected by library \\
-\texttt{parse-E07} & \texttt{rate = nan} --- special float value rejected by library \\
-\texttt{parse-E08} & \texttt{data = [1, 2, 3]} --- arrays not in supported subset \\
-\texttt{parse-E09} & bare semicolon outside quoted string --- reserved delimiter \\
+\texttt{parse-E05} & String with more than \texttt{H5Z\_CONFIG\_MAX\_PARAMS} (64) leaf keys --- exceeds maximum; keys inside nested tables count individually \\
+\texttt{parse-E06} & \texttt{rate = inf} --- parses; \texttt{H5Zconfig\_get\_double} rejects the non-finite value \\
+\texttt{parse-E07} & \texttt{rate = nan} --- parses; \texttt{H5Zconfig\_get\_double} rejects the non-finite value \\
+\texttt{parse-E08} & \texttt{flag = 1} passed to \texttt{H5Zconfig\_get\_bool} --- type mismatch (\texttt{1}/\texttt{0} are integers); \texttt{flag = True} fails to parse \\
+\texttt{parse-E09} & bare semicolon outside a quoted string --- not TOML \\
+\texttt{parse-E10} & \texttt{rate = 0x1.8p+1} --- C99 hexadecimal float literals are not TOML \\
+\texttt{parse-E11} & \texttt{x = 1e400}, \texttt{x = -1e-400} --- decimal literal overflows a \texttt{double} or underflows to zero \\
+\texttt{parse-E12} & \texttt{"a.b" = 1} or a quoted key containing NUL --- use a nested table or dotted key instead; also a string value containing NUL (\texttt{s = "x\textbackslash u0000y"}) \\
+\texttt{parse-E13} & \texttt{\{level = 6} --- opening brace without a closing one; also a stray \texttt{\}} that would close the table early \\
+\texttt{parse-E14} & \texttt{a = \{b = 1\}, a.c = 2} --- an inline table cannot be extended by a later dotted key \\
+\texttt{parse-E15} & \texttt{level = 6 \# comment} --- comments are a TOML~v1.1 inline-table relaxation and are rejected \\
+\texttt{parse-E16} & \texttt{level = 6,} --- trailing comma (TOML~v1.1 relaxation) \\
+\texttt{parse-E17} & a newline between two key/value pairs (\texttt{a = 1,}$\hookleftarrow$\texttt{b = 2}) --- TOML~v1.1 relaxation \\
+\texttt{parse-E18} & \texttt{\"a = 1} --- non-ASCII bare key (TOML~v1.1 relaxation) \\
+\texttt{parse-E19} & \texttt{s = "\textbackslash x41"}, \texttt{s = "\textbackslash e"}, \texttt{t = 07:32} --- \texttt{\textbackslash x} and \texttt{\textbackslash e} escapes and times without seconds (TOML~v1.1 relaxations) \\
 \bottomrule
-\end{tabularx}
-\end{center}
+\end{xltabular}
+\endgroup
+
+\noindent parse-E15 through parse-E19 are accepted by the vendored TOML~v1.1
+parser and must be rejected by the library's own checks, so that every
+accepted string, once enclosed in braces, is valid TOML~v1.0.0.
 
 \verysubsection{Boundary conditions}
 
 \begin{itemize}
 \item \texttt{parse-B01}: Single character key and integer value (\texttt{a = 1}).
 \item \texttt{parse-B02}: Maximum allowed string length
-  (\texttt{H5Z\_CONFIG\_STRING\_MAX} = 4096 bytes) --- accepted.
+  (\texttt{H5Z\_CONFIG\_STRING\_MAX} = 4096 bytes, braces included) --- accepted.
 \item \texttt{parse-B03}: \texttt{H5Z\_CONFIG\_STRING\_MAX}+1 byte string --- rejected
   with \texttt{H5E\_BADVALUE}.
-\item \texttt{parse-B04}: Exactly \texttt{H5Z\_CONFIG\_MAX\_PARAMS} (64) top-level keys ---
+\item \texttt{parse-B04}: Exactly \texttt{H5Z\_CONFIG\_MAX\_PARAMS} (64) leaf keys ---
   accepted.
-\item \texttt{parse-B05}: \texttt{H5Z\_CONFIG\_MAX\_PARAMS}+1 (65) top-level keys --- rejected
-  with \texttt{H5E\_BADVALUE}.
+\item \texttt{parse-B05}: \texttt{H5Z\_CONFIG\_MAX\_PARAMS}+1 (65) leaf keys, some of
+  them inside a nested table --- rejected with \texttt{H5E\_BADVALUE}.
 \item \texttt{parse-B06}: Semicolon inside a double-quoted string value --- accepted.
 \item \texttt{parse-B07}: Two-level nested inline table --- accepted; three-level --- accepted
   (depth is not bounded beyond the string length limit).
+\item \texttt{parse-B08}: \texttt{\{\}}, \texttt{\{ \}}, and a string of blanks ---
+  accepted, with zero parameters.
+\item \texttt{parse-B09}: A 255-character key is found by the accessors and
+  \texttt{H5Zconfig\_validate\_keys}; a 256-character key parses, but looking
+  it up or validating it fails.
+\item \texttt{parse-B10}: \texttt{H5Zconfig\_get\_str} with \texttt{buf = NULL}
+  reports the length; with a buffer that is too small it pushes
+  \texttt{H5E\_OVERFLOW}, returns negative, still sets \texttt{*buf\_size} to
+  the required length, and leaves a truncated, NUL-terminated copy.
+\item \texttt{parse-B11}: Under a comma-decimal \texttt{LC\_NUMERIC} locale
+  (e.g., \texttt{de\_DE}), \texttt{rate = 3.5} parses as \texttt{3.5}.
+\end{itemize}
+
+\verysubsection{Key validation}
+
+\begin{itemize}
+\item \texttt{parse-V01}: \texttt{H5Zconfig\_validate\_keys} succeeds when every
+  key in the configuration appears in the \texttt{NULL}-terminated list.
+\item \texttt{parse-V02}: An unlisted key (\texttt{levl = 6} against
+  \texttt{\{"level", NULL\}}) fails with \texttt{H5E\_BADVALUE}, and the error
+  message names the key.
+\item \texttt{parse-V03}: Dotted paths match nested tables:
+  \texttt{a = \{b = 1\}} and \texttt{a.b = 1} both validate against
+  \texttt{"a.b"}; an empty table \texttt{a = \{\}} validates against
+  \texttt{"a"}.
 \end{itemize}
 
 
@@ -334,9 +410,13 @@ These tests verify the two-pass \texttt{set\_config} contract
 (\SectionRef{sec:callback-specs}) and the \texttt{get\_config} round-trip guarantee.
 
 \begin{itemize}
-\item \texttt{cb-01}: First-pass call with \texttt{cd\_values=NULL} returns the correct
-  \texttt{cd\_nelmts}; second-pass call populates \texttt{cd\_values} without exceeding
-  the allocated buffer.
+\item \texttt{cb-01}: The size-query call has \texttt{cd\_values=NULL} and
+  \texttt{*cd\_nelmts~==~0} on entry and returns the correct
+  \texttt{cd\_nelmts}; the populate call receives that count in
+  \texttt{*cd\_nelmts} and fills \texttt{cd\_values} without exceeding the
+  allocated buffer.  Both calls receive the same, non-\texttt{NULL}
+  \texttt{H5Z\_config\_t} handle; a \texttt{NULL} or empty string yields a
+  handle with no keys.
 \item \texttt{cb-02}: A mock callback that returns a larger \texttt{cd\_nelmts} on the
   second pass triggers a library error (not a buffer overrun).
 \item \texttt{cb-03}: A mock callback that returns a smaller \texttt{cd\_nelmts} on the
@@ -344,12 +424,14 @@ These tests verify the two-pass \texttt{set\_config} contract
 \item \texttt{cb-04}: A callback that modifies \texttt{flags} does so silently;
   verify the updated flags value by comparing the input flags with those
   returned by \texttt{H5Pget\_filter2} after the call.
-\item \texttt{cb-05}: A callback that does NOT modify \texttt{flags} leaves the
-  error stack empty after the call.
+\item \texttt{cb-05}: A callback that returns flags outside
+  \texttt{H5Z\_FLAG\_DEFMASK} fails with \texttt{H5E\_BADVALUE}, through
+  both \texttt{H5Pappend\_filter} and \texttt{H5Pmodify\_filter\_by\_idx},
+  and nothing is appended or modified.
 \item \texttt{cb-06}: \texttt{get\_config} called with \texttt{buf=NULL} returns the required
   length without writing any bytes.
 \item \texttt{cb-07}: \texttt{get\_config} output is a valid \texttt{set\_config} input (round-trip
-  grammar check: parse the output and confirm it tokenizes without error).
+  grammar check: \texttt{H5Zconfig\_parse} accepts the output without error).
 \item \texttt{cb-08} (\textbf{legacy modify pattern still works}): The
   raw-\texttt{cd\_values} edit path is unchanged by this RFC.  Verify:
   \begin{enumerate}
@@ -373,63 +455,61 @@ These tests verify the two-pass \texttt{set\_config} contract
   remove-and-re-append would destroy.
 \item \texttt{cb-10} (\textbf{modify error paths leave the entry intact}):
   Call \texttt{H5Pmodify\_filter\_by\_idx} with (a) an out-of-range
-  \texttt{filter\_idx}, (b) a malformed parameter string, and (c) a string
-  targeting a filter whose class implements no \texttt{set\_config}.  Verify
+  \texttt{filter\_idx} (\texttt{H5E\_BADVALUE}), (b) a malformed parameter
+  string, and (c) a non-empty string targeting a filter whose class
+  implements no \texttt{set\_config} (\texttt{H5E\_UNSUPPORTED}).  Verify
   each fails, and that after each failure the entry's \texttt{cd\_values},
   flags, and stored string are byte-for-byte what they were beforehand.
+  An empty string on such a filter succeeds, leaving no
+  \texttt{cd\_values} and no stored string.
 \item \texttt{cb-11} (\textbf{modify with raw \texttt{cd\_values} clears the
   string}): Append with \texttt{"level = 6"}, then call
   \texttt{H5Pmodify\_filter\_by\_idx} with \texttt{H5Z\_PARAMS\_RAW}.  Verify
   the stored string is cleared, matching \texttt{H5Pmodify\_filter}.
 \end{itemize}
 
-\subsection{Per-Dataset State Tests}
-\label{sec:test-filter-state}
+\verysubsection{Filter execution context}
 
-These tests cover \texttt{init}, \texttt{term}, and the \texttt{state}
-parameter (\SectionRef{sec:filter-state}).  The test filter tags its
-state with \texttt{cd\_values[0]}, read back from the DCPL inside
-\texttt{init}, and checks every chunk's state against the
-\texttt{cd\_values} it is invoked with.  A state delivered to the wrong
-dataset or the wrong pipeline entry is then detected as a mismatch, not
-only as a missing pointer.
+These cases cover \SectionRef{sec:filter-ctx}.  Each uses a class4 test
+filter that sets \texttt{H5Z\_FEAT\_FILTER\_CONFIG}, has no
+\texttt{set\_config}, and transforms data using values it reads through
+\texttt{H5Zctx\_get\_config}, so a correct round trip proves the callback
+saw the configuration.
 
 \begin{itemize}
-\item \texttt{st-01} (\textbf{create lifecycle}): \texttt{H5Dcreate} runs
-  \texttt{init} once, with a chunk dataspace of the dataset's rank; every
-  chunk written and read receives that state; \texttt{H5Dclose} runs
-  \texttt{term} once.
-\item \texttt{st-02} (\textbf{open lifecycle and sharing}): After reopening
-  the file, two \texttt{H5Dopen} calls on one dataset run \texttt{init}
-  once; a second dataset runs its own \texttt{init}; each dataset's reads
-  see its own state; closing the first handle does not run \texttt{term},
-  and closing the last one does.
-\item \texttt{st-03} (\textbf{duplicate filter IDs}): A pipeline with the
-  same filter ID twice runs \texttt{init} twice, each call receiving the
-  index of its own entry, and each entry's calls receive its own state.
-\item \texttt{st-04} (\textbf{failure at create}): An \texttt{init} that
-  fails makes \texttt{H5Dcreate} fail and leaves no link behind.  When the
-  second of two entries fails, the first entry's state is released
-  (\texttt{term} count equals successful \texttt{init} count).
-\item \texttt{st-05} (\textbf{failure at open}): With \texttt{init} failing,
-  \texttt{H5Dopen} and \texttt{H5Dget\_create\_plist} succeed,
-  \texttt{H5Dread} fails, and no \texttt{term} runs for the failed entry.
-\item \texttt{st-06} (\textbf{group heaps refused}): A group whose GCPL
-  carries a filter with \texttt{init} fails to create its fractal heap
-  (on the first dense link insert), with an error naming the per-dataset
-  requirement.
-\item \texttt{st-07} (\textbf{object copy}): \texttt{H5Ocopy} of a chunked
-  variable-length dataset --- the one copy path that runs the pipeline ---
-  runs \texttt{init} and \texttt{term} exactly once around the copy, and
-  the copied data reads back correctly.
+\item \texttt{ctx-01} (\textbf{configuration reaches the callback}):
+  Append the flagged filter with \texttt{"level = 3, rate = 0.25"}, write
+  and read a dataset, and verify the data round-trips.  Repeat after
+  closing and reopening the file (the configuration now comes from disk)
+  and after \texttt{H5Ocopy}.
+\item \texttt{ctx-02} (\textbf{opt-in only}): An unflagged class4 filter
+  with a stored string receives \texttt{NULL} from
+  \texttt{H5Zctx\_get\_config}.
+\item \texttt{ctx-03} (\textbf{raw path}): \texttt{H5Pset\_filter} on the
+  flagged filter stores no string; the callback receives \texttt{NULL} and
+  uses its defaults.
+\item \texttt{ctx-04} (\textbf{raw edits rejected}): \texttt{H5Pmodify\_filter}
+  and an \texttt{H5Z\_PARAMS\_CDVALUES} \texttt{H5Pmodify\_filter\_by\_idx}
+  on a configuration-required entry fail with \texttt{H5E\_UNSUPPORTED} and
+  leave the entry unchanged.
+\item \texttt{ctx-05} (\textbf{on-disk block}): The entry is written as
+  block type \texttt{0x0003} with the critical bit set; it survives
+  \texttt{H5Pencode}/\texttt{H5Pdecode} and file reopen as
+  configuration-required.  A message carrying both \texttt{0x0001} and
+  \texttt{0x0003} on one entry is rejected.
+\item \texttt{ctx-06} (\textbf{thread flags}): Registering a class4 filter
+  that sets both \texttt{H5Z\_FEAT\_FILTER\_CONFIG} and
+  \texttt{H5Z\_FEAT\_FILTER\_NO\_H5\_CALLS} fails with
+  \texttt{H5E\_BADVALUE}.
 \end{itemize}
 
 
 \subsection{Built-in Filter Round-Trip Tests}
 \label{sec:test-builtin-roundtrip}
 
-For each built-in filter that implements \texttt{set\_config}/\texttt{get\_config}, a
-round-trip test confirms that:
+For each built-in filter that implements both \texttt{set\_config} and
+\texttt{get\_config} (deflate, SZIP, Scale-Offset), a round-trip test
+confirms that:
 \begin{align*}
   &\text{set\_config}(s) \;\Rightarrow\; cd\_values_1
   \quad\text{and}\quad
@@ -438,7 +518,27 @@ round-trip test confirms that:
   \quad\text{with}\quad cd\_values_1 = cd\_values_2
 \end{align*}
 The reconstructed string $s'$ need not equal $s$ literally; only the
-resulting \texttt{cd\_values} must be identical.
+resulting \texttt{cd\_values} (and flags) must be identical.
+
+\texttt{H5Pget\_filter\_params\_by\_idx} returns an entry's stored string
+when it has one and calls \texttt{get\_config} only when it does not
+(\SectionRef{sec:introspection}).  An entry configured through
+\texttt{H5Pappend\_filter} with a string therefore never exercises
+\texttt{get\_config}, so the test must obtain $cd\_values_1$ from a raw-path
+entry: the dedicated setter (\texttt{H5Pset\_deflate},
+\texttt{H5Pset\_szip}, \texttt{H5Pset\_scaleoffset}), \texttt{H5Pset\_filter},
+or \texttt{H5Z\_PARAMS\_RAW}.  Starting from the dedicated setter also checks
+that the string path reproduces its \texttt{cd\_values} and flags
+(\texttt{rt-12}).  The same cycle is run against the test plugins that
+implement \texttt{get\_config}.
+
+The parameterless built-ins
+(shuffle, Fletcher32, N-Bit) implement \texttt{set\_config} but not
+\texttt{get\_config}; for them the test appends with an empty string, writes
+and reads data, and verifies that \texttt{H5Pget\_filter\_params\_by\_idx}
+on a raw-configured entry returns the \texttt{cd\_values=}\ldots{} fallback
+(e.g., \texttt{cd\_values=4} for shuffle after \texttt{set\_local}), or an
+empty string when the entry has no \texttt{cd\_values} (Fletcher32).
 
 \begin{center}
 \small
@@ -455,94 +555,127 @@ resulting \texttt{cd\_values} must be identical.
 \texttt{rt-06} & scaleoffset & \texttt{scale\_type = "float\_dscale", scale\_factor = 4} \\
 \texttt{rt-07} & scaleoffset & \texttt{scale\_type = "float\_escale", scale\_factor = 0} \\
 \texttt{rt-08} & scaleoffset & \texttt{scale\_type = "int", scale\_factor = 8} \\
-\texttt{rt-09} & shuffle    & \texttt{NULL} (parameterless) \\
-\texttt{rt-10} & fletcher32 & \texttt{NULL} (parameterless) \\
-\texttt{rt-11} & nbit       & \texttt{NULL} (parameterless) \\
+\texttt{rt-09} & shuffle    & \texttt{""} (parameterless) \\
+\texttt{rt-10} & fletcher32 & \texttt{""} (parameterless) \\
+\texttt{rt-11} & nbit       & \texttt{""} (parameterless) \\
 \bottomrule
 \end{tabularx}
 \end{center}
 
-\noindent Additional round-trip tests verify that:
+\noindent \texttt{rt-12} (\textbf{same \texttt{cd\_values} as the dedicated
+setter}): For SZIP and Scale-Offset, verify that the string path produces the
+same \texttt{cd\_values} and flags as the equivalent \texttt{H5Pset\_szip} or
+\texttt{H5Pset\_scaleoffset} call --- for SZIP including the option-mask
+normalization (\texttt{H5\_SZIP\_ALLOW\_K13\_OPTION\_MASK} and
+\texttt{H5\_SZIP\_RAW\_OPTION\_MASK} set, \texttt{H5\_SZIP\_CHIP\_OPTION\_MASK},
+\texttt{H5\_SZIP\_LSB\_OPTION\_MASK} and \texttt{H5\_SZIP\_MSB\_OPTION\_MASK}
+cleared) and the forced \texttt{H5Z\_FLAG\_OPTIONAL}, by appending the string
+as mandatory.  The SZIP case requires a build with SZIP encoding.
+
+\noindent In the error cases below, ``returns \texttt{H5E\_BADVALUE}'' means
+the code is on the error stack: a parse error is reported at the
+\texttt{H5Pappend\_filter} level, while a \texttt{set\_config} rejection is
+pushed by the callback with \texttt{H5E\_PLINE}/\texttt{H5E\_CANTINIT} from
+\texttt{H5Pappend\_filter} above it.  Additional round-trip tests verify
+that:
 \begin{itemize}
-\item \texttt{rt-E01}: Passing a non-NULL, non-empty \texttt{params} to a parameterless
+\item \texttt{rt-E01}: Passing a non-empty parameter string to a parameterless
   built-in (\texttt{shuffle}, \texttt{fletcher32}, \texttt{nbit}) returns
   \texttt{H5E\_BADVALUE}: these filters share a trivial \texttt{set\_config}
-  callback that rejects any non-empty string, rather than leaving
+  callback that rejects any key, rather than leaving
   \texttt{set\_config} unset.
-\item \texttt{rt-E01b}: Passing \texttt{NULL} or an empty parameter string
-  to a filter that implements \texttt{set\_config} and requires parameters
-  (e.g., Scale-Offset, SZIP) invokes \texttt{set\_config} with
-  \texttt{params~=~NULL} and returns \texttt{H5E\_BADVALUE} at
-  \texttt{H5Pappend\_filter} time (fail-fast). The pipeline must not be
-  appended.
+\item \texttt{rt-E01b}: Passing \texttt{H5Z\_PARAMS\_STR(NULL)} or
+  \texttt{H5Z\_PARAMS\_STR("")} to a filter whose \texttt{set\_config}
+  requires parameters (Scale-Offset) invokes \texttt{set\_config} with a
+  configuration containing no keys, which fails at
+  \texttt{H5Pappend\_filter} time (fail-fast) and appends nothing.  SZIP is
+  not in this class: both of its keys have defaults, so an empty string
+  succeeds.  A \texttt{NULL} \texttt{H5Z\_params\_t} pointer takes the raw
+  path and does not invoke \texttt{set\_config}.
 \item \texttt{rt-E02}: Passing an unrecognized key (e.g., \texttt{levl = 6}
   instead of \texttt{level = 6} for deflate) to any built-in that implements
   \texttt{set\_config} returns \texttt{H5E\_BADVALUE} with an error message
-  identifying the unrecognized key. v3 filters reject unknown keys
-  (\SectionRef{sec:callback-specs}).
-\item \texttt{rt-E03}: Passing an out-of-range value (\texttt{level = 10} for deflate,
-  \texttt{pixels\_per\_block = 33} for szip) returns \texttt{H5E\_BADVALUE}.
-\item \texttt{rt-E04}: Passing a type-mismatched value (\texttt{level = "six"} for deflate)
-  returns \texttt{H5E\_BADVALUE} (TOML parser rejects the type before \texttt{set\_config}
-  is invoked).
+  identifying the unrecognized key.  The built-ins reject unknown keys with
+  \texttt{H5Zconfig\_validate\_keys} (\SectionRef{sec:callback-specs}).
+\item \texttt{rt-E03}: Passing an out-of-range value (\texttt{level = 10} for
+  deflate, \texttt{pixels\_per\_block = 33} for szip, a \texttt{scale\_factor}
+  above \texttt{INT\_MAX} for Scale-Offset) returns \texttt{H5E\_BADVALUE}.
+\item \texttt{rt-E04}: Passing a type-mismatched value (\texttt{level = "six"}
+  for deflate) returns \texttt{H5E\_BADVALUE} from \texttt{set\_config}, when
+  the integer accessor finds a string; the parser itself has no schema and
+  accepts the string.
 \end{itemize}
 
 
-\subsection{Regression Tests: v1/v2 Plugin Behavior Unchanged}
+\subsection{Regression Tests: v1--v3 Plugin Behavior Unchanged}
 \label{sec:test-regression}
 
 These tests confirm that no existing behavior is broken.
 
 \begin{itemize}
-\item \texttt{reg-01}: A filter registered as \texttt{H5Z\_class2\_t} remains callable via
-  \texttt{H5Pset\_filter} with the same integer ID and \texttt{cd\_values} as before.
-  Data written and read through such a filter before and after the feature
-  introduction is byte-identical.
+\item \texttt{reg-01}: A filter registered as \texttt{H5Z\_class2\_t} or
+  \texttt{H5Z\_class3\_t} remains callable via \texttt{H5Pset\_filter} with
+  the same integer ID and \texttt{cd\_values} as before.  Data written and
+  read through such a filter before and after the feature introduction is
+  byte-identical.
 \item \texttt{reg-02}: \texttt{H5Pappend\_filter} with \texttt{params=NULL} for a v2 filter
   succeeds (\texttt{NULL} is treated as ``no parameters'', equivalent to
   \texttt{H5Z\_PARAMS\_RAW(0, NULL)}).
-\item \texttt{reg-03}: \texttt{H5Pappend\_filter} with \texttt{H5Z\_PARAMS\_STRING} for a
-  v2 filter that does NOT implement \texttt{set\_config} returns \texttt{H5E\_UNSUPPORTED}.
-\item \texttt{reg-04a}: The existing \texttt{H5Pget\_filter2} continues to return the
-  \texttt{name} field from the class struct (the debug comment) for v2 plugins.
-  Verify that a v2 plugin with \texttt{name = "HDF5 deflate filter v1.0"} returns
-  that string.
-\item \texttt{reg-04b}: For a v3 plugin, \texttt{H5Pget\_filter2}
-  returns \texttt{name} from the runtime registry when the plugin is
-  loaded.  For example, a plugin with \texttt{name = "zfp"} returns
-  \texttt{"zfp"}.
-\item \texttt{reg-04c}: For a v3 plugin that is not loaded but whose
+\item \texttt{reg-03}: \texttt{H5Pappend\_filter} with a non-empty
+  \texttt{H5Z\_PARAMS\_STRING} for a v2 filter that does NOT implement
+  \texttt{set\_config} returns \texttt{H5E\_UNSUPPORTED}.
+\item \texttt{reg-04a}: For a DCPL built with \texttt{H5Pset\_filter},
+  \texttt{H5Pget\_filter2} continues to return the \texttt{name} field from
+  the class struct (the debug comment) for v2 plugins.  Verify that a v2
+  plugin with \texttt{name = "HDF5 deflate filter v1.0"} returns that string.
+\item \texttt{reg-04b}: For a v4 plugin, a DCPL built with
+  \texttt{H5Pappend\_filter} carries the registered \texttt{name}, and
+  \texttt{H5Pget\_filter2} returns it.  For example, a plugin with
+  \texttt{name = "zfp"} returns \texttt{"zfp"}.
+\item \texttt{reg-04c}: For a v4 plugin that is not loaded but whose
   filter is present in a file, \texttt{H5Pget\_filter2} returns the
   canonical name stored in the filter-pipeline message's name slot at
-  filter-add time.  If no stored name is available, it falls back to
-  the numeric filter ID as a decimal string.
+  filter-add time.  If no stored name is available and the filter is not
+  registered, it falls back to the numeric filter ID as a decimal string.
+\item \texttt{reg-04d}: A file written by a v2 plugin, whose name slot
+  holds free-form prose, is opened with the v4 plugin loaded.
+  \texttt{H5Pget\_filter2} returns the prose from the file (the stored name
+  takes precedence), while \texttt{H5Zget\_filter\_class\_info} returns the
+  canonical name.
+\item \texttt{reg-04e}: A pipeline entry with no stored name whose filter is
+  not registered, of any class, reports its decimal ID (e.g.,
+  \texttt{"800"}) from \texttt{H5Pget\_filter2}, where pre-RFC libraries
+  reported an empty string.
 \item \texttt{reg-05}: All existing \texttt{h5repack} invocations with the legacy filter
   syntax (\texttt{GZIP}, \texttt{SHUF}, \texttt{FLET}, \texttt{UD=id,...}) produce
   output files byte-identical to those produced by the pre-feature version of
   \texttt{h5repack}.
 \item \texttt{reg-06} (\textbf{cross-plugin-version read}): Write a dataset
-  using a v3-registered plugin and a string configuration (producing a
-  version-3 pipeline message).  Read the file using a v3-capable build of
-  the library that presents only a v2 version of the same plugin.  Verify
-  that the dataset is read correctly: the stored configuration string
-  places no demands on the plugin, and the v2 plugin sees exactly the
-  \texttt{cd\_nelmts} and \texttt{cd\_values} that \texttt{set\_config}
-  produced, as it would for an \texttt{H5Pset\_filter}-written dataset.
-  (Readability by pre-v3 \emph{libraries} is covered by \texttt{fmt-04},
+  using a v4-registered plugin and a string configuration (producing a
+  version-3 pipeline message).  Read the file using a build of the library
+  that reads version-3 pipeline messages but presents only a v2 version of
+  the same plugin.  Verify that the dataset is read correctly: the stored
+  configuration string places no demands on the plugin, and the v2 plugin
+  sees exactly the \texttt{cd\_nelmts} and \texttt{cd\_values} that
+  \texttt{set\_config} produced, as it would for an
+  \texttt{H5Pset\_filter}-written dataset.  (Readability by libraries that
+  predate version-3 pipeline messages is covered by \texttt{fmt-04},
   \SectionRef{sec:test-ondisk}.)
 \item \texttt{reg-07} (\textbf{DCPL encode/decode round-trip}): Create a DCPL, append a
-  v3 filter via \texttt{H5Pappend\_filter} with a string parameter, then
+  v4 filter via \texttt{H5Pappend\_filter} with a string parameter, then
   \texttt{H5Pencode} the DCPL to a buffer.  \texttt{H5Pdecode} the buffer into a new
   DCPL.  Verify that the decoded DCPL contains identical filter ID, flags,
   \texttt{cd\_values}, \emph{and} stored configuration string
   (\SectionRef{sec:dcpl-retention})---confirming that \texttt{set\_config} is
-  not re-invoked on decode and that the string survives serialisation.
-\item \texttt{reg-08} (\textbf{mixed v2/v3 pipeline}): The regression cases
-  above exercise version-2 and version-3 filters separately.  This one puts
+  not re-invoked on decode and that the string survives serialization.
+  Verify also that a DCPL with no stored strings encodes byte-identically to
+  its pre-RFC encoding.
+\item \texttt{reg-08} (\textbf{mixed v2/v4 pipeline}): The regression cases
+  above exercise v2 and v4 plugins separately.  This one puts
   both in a single pipeline --- the shape a real file takes mid-migration,
   with an old third-party compressor stacked alongside a newly ported one.
   Build a DCPL carrying, in order, a v2 plugin configured through raw
-  \texttt{cd\_values}, a built-in (shuffle), and a v3 plugin configured
+  \texttt{cd\_values}, a built-in (shuffle), and a v4 plugin configured
   through \texttt{H5Z\_PARAMS\_STRING}.  Write and reopen, and verify: the
   data round-trips; each plugin's filter callback actually executed on both
   the write and the read path (a self-inverse transform round-trips equally
@@ -564,60 +697,62 @@ These tests exercise the version-3 pipeline message
   string containing a float with many significant digits (e.g.,
   \texttt{rate = 3.5555555555555554}) and a quoted string value.  Close and
   reopen the file; verify \texttt{H5Pget\_filter\_params\_by\_idx} returns
-  the input string byte-for-byte --- this input carries neither outer braces
-  nor a hex-float literal, so its canonical form is the input itself ---
-  with the plugin \emph{not} loaded (e.g., \texttt{HDF5\_PLUGIN\_PATH}
-  unset).
-\item \texttt{fmt-01a} (\textbf{canonicalisation is applied}): Repeat
-  \texttt{fmt-01} with an input that exercises both rewrites, e.g.
-  \texttt{\{tolerance = 0x1p-36\}}.  Verify that
+  the input string byte-for-byte --- this input carries no outer braces, so
+  its canonical form is the input itself --- with the plugin \emph{not}
+  loaded (e.g., \texttt{HDF5\_PLUGIN\_PATH} unset).
+\item \texttt{fmt-01a} (\textbf{canonicalization is applied}): Repeat
+  \texttt{fmt-01} with the input \texttt{\{ rate = 1.5 \}}.  Verify that
   \texttt{H5Pget\_filter\_params\_by\_idx} returns the canonical form
-\begin{Verbatim}[fontsize=\scriptsize]
-    tolerance = 1.4551915228366852e-11
-\end{Verbatim}
-  \noindent with outer braces stripped and the hex literal rewritten, and
-  that a correctly rounded \texttt{strtod} of that numeral yields exactly
-  $2^{-36}$.  Verify that a stock TOML parser
-  accepts the returned bytes and rejects the original input, which is the
-  property the canonical form exists to provide
-  (\SectionRef{sec:config-canonical-form}).
-\item \texttt{fmt-01b} (\textbf{canonicalisation is idempotent}): Feed the
+  \texttt{rate = 1.5}, with the outer braces and the whitespace just inside
+  them stripped and nothing else changed, and that enclosing the returned
+  bytes in braces (\texttt{p = \{}\ldots\texttt{\}}) yields a document a
+  stock TOML~v1.0.0 parser accepts.  Verify that the hex-float input
+  \texttt{\{tolerance = 0x1p-36\}} is rejected at
+  \texttt{H5Pappend\_filter} with \texttt{H5E\_BADVALUE} and appends
+  nothing, while hexadecimal text inside a quoted string value is stored
+  verbatim.
+\item \texttt{fmt-01b} (\textbf{canonicalization is idempotent}): Feed the
   string returned by \texttt{fmt-01a} back through
   \texttt{H5Pappend\_filter} and write a second file; verify the stored
   bytes are byte-identical to the first file's.  Repeat the cycle once more
   through \texttt{h5repack} to confirm that repeated copies do not drift.
-\item \texttt{fmt-01c} (\textbf{value transparency across the rewrite}):
-  For a filter that quantises on a binary boundary, verify that
-  \texttt{set\_config} applied to \texttt{tolerance = 0x1p-36} and to its
-  canonical decimal form produce identical \texttt{cd\_values}.  Repeat at
-  several exact powers of two spanning the exponent range, including
-  subnormals, since a decimal-to-binary conversion that is not correctly
-  rounded (\SectionRef{sec:float-precision}) is observable only at these
-  boundaries --- a 1~ulp error there moves the value a whole quantisation
-  bucket.  Subnormals matter here because a float scanner that treats any
-  \texttt{errno} from \texttt{strtod} as a parse failure rejects every
-  subnormal literal: glibc raises \texttt{ERANGE} on underflow to a
-  subnormal even though the conversion succeeded and returned the correctly
-  rounded value.  Overflow to $\pm$\texttt{HUGE\_VAL} and underflow to zero
-  must still be rejected.
+\item \texttt{fmt-01c} (\textbf{correctly rounded decimal input}): For each
+  exact power of two $2^{-1}$ through $2^{-64}$, write it as a
+  17-significant-digit decimal literal (e.g.,
+  \texttt{tolerance = 1.4551915228366852e-11} for $2^{-36}$), append it,
+  and verify that the \texttt{double} returned by
+  \texttt{H5Zconfig\_get\_double} is bit-exact, and that a filter that
+  quantizes on a binary boundary produces the same \texttt{cd\_values} as
+  when configured with the value directly.  A decimal-to-binary conversion
+  that is not correctly rounded (\SectionRef{sec:float-precision}) is
+  observable only at such boundaries --- a 1~ulp error there moves the value
+  a whole quantization bucket.  Repeat with a subnormal value, which must be
+  accepted even though \texttt{strtod} may set \texttt{ERANGE} for it;
+  overflow to $\pm$\texttt{HUGE\_VAL} and underflow to zero must still be
+  rejected (parse-E11).
 \item \texttt{fmt-02} (\textbf{version selection, strings present}): With
   default libver bounds, verify the pipeline message is written as
   version~3 (via \texttt{h5debug} or direct message decode) when at least
   one entry carries a stored string.
-\item \texttt{fmt-03} (\textbf{version downgrade, no strings}): Configure the
-  same pipeline via the raw \texttt{cd\_values} form only; verify the
-  message is written as version~2 and the file is byte-identical to the
-  output of an equivalent \texttt{H5Pset\_filter} program.
+\item \texttt{fmt-03} (\textbf{version downgrade, no strings}): With default
+  libver bounds, configure the same pipeline via the raw
+  \texttt{cd\_values} form only; verify the message is written as
+  version~2 and the file is byte-identical to the output of an equivalent
+  \texttt{H5Pset\_filter} program.
+\item \texttt{fmt-03a} (\textbf{low bound V300}): With a libver low bound of
+  \texttt{H5F\_LIBVER\_V300} and no strings, verify the message is
+  version~3 with every \texttt{ext\_count} zero.
 \item \texttt{fmt-04} (\textbf{old-library read}): Open a file containing a
-  version-3 pipeline message with a pre-v3 library build; verify
-  dataset-open fails with a clear unknown-message-version error rather
-  than crashing or misreading.
-\item \texttt{fmt-05} (\textbf{libver-bound fallback}): Set
-  \texttt{H5Pset\_libver\_bounds} with an upper bound below the shipping
-  release, configure via string, and verify: the message is version~2, the
-  file is readable by old libraries, and
-  \texttt{H5Pget\_filter\_params\_by\_idx} on reopen returns the
-  \texttt{get\_config} reconstruction (not the original string).
+  version-3 pipeline message with a library build that predates version~3
+  (a 2.x release; run as a cross-version check); verify dataset-open fails
+  with a clear unknown-message-version error rather than crashing or
+  misreading.
+\item \texttt{fmt-05} (\textbf{libver-bound rejection}): With a libver upper
+  bound of \texttt{H5F\_LIBVER\_V200}, configure via string and verify that
+  \texttt{H5Dcreate}, \texttt{H5Dcreate\_anon}, and \texttt{H5Ocopy} of a
+  string-configured dataset into that file fail with
+  \texttt{H5E\_BADRANGE} and write no dataset, and that the same filter
+  configured via raw \texttt{cd\_values} succeeds and writes version~2.
 \item \texttt{fmt-06} (\textbf{\texttt{H5Ocopy}}): Copy a dataset carrying a
   version-3 pipeline message to another file; verify the stored string is
   preserved in the copy.
@@ -631,9 +766,9 @@ These tests exercise the version-3 pipeline message
   the opposite: the block is present and carries the \emph{new} string, not
   the one the entry was appended with (\SectionRef{sec:modify-filter}).
 \item \texttt{fmt-08} (\textbf{h5dump without plugin}): Run
-  \texttt{h5dump~-p} on a version-3 file on a system without the plugin
-  installed; verify \texttt{PARAMS\_STRING} shows the stored string
-  verbatim.
+  \texttt{h5dump~-{}-filter-params} on a version-3 file on a system without
+  the plugin installed; verify \texttt{PARAMS\_STRING} shows the stored
+  string verbatim.
 \end{itemize}
 
 \verysubsection{Extension block framing}
@@ -641,32 +776,33 @@ These tests exercise the version-3 pipeline message
 These tests cover the block list itself
 (\SectionRef{sec:pline-v3-layout}).  Because no unassigned block type
 exists in a shipping library by construction, \texttt{fmt-09} through
-\texttt{fmt-11} operate on hand-constructed message bytes: the test
-writes a normal version-3 file, then splices a synthetic block into the
-pipeline message with a small helper that fixes up the entry's
-\texttt{ext\_count} and the object-header message size.
+\texttt{fmt-11} and \texttt{fmt-13} through \texttt{fmt-15} operate on
+hand-constructed message bytes: the test writes a normal version-3 file
+whose dataset uses a version-1 object header, then overwrites the entry's
+block list in place with a hand-built list of the same size.  The version-1
+header carries no checksum, so the patched bytes reach the pipeline decoder.
 
 \begin{itemize}
 \item \texttt{fmt-09} (\textbf{unknown non-critical block is skipped}):
-  Splice a block with an unassigned \texttt{ext\_type} and the critical
+  Write a block with an unassigned \texttt{ext\_type} and the critical
   bit clear, positioned both before and after the
   \texttt{H5O\_PLINE\_EXT\_CONFIG} block in separate variants.  Verify in
   both that the dataset opens, filters run normally, and
   \texttt{H5Pget\_filter\_params\_by\_idx} still returns the stored
-  string --- i.e.\ the decoder resynchronised on \texttt{ext\_length}
+  string --- i.e.\ the decoder resynchronized on \texttt{ext\_length}
   alone.
 \item \texttt{fmt-10} (\textbf{unknown critical block is rejected}): The
-  same splice with the critical bit set.  Verify the dataset open fails,
-  the error stack names both the unrecognised type code and the filter
-  ID, and no filtered read occurs.  Verify that a sibling dataset in the
-  same file without the synthetic block still opens --- the failure is
+  same construction with the critical bit set.  Verify the dataset open
+  fails, the error stack names both the unrecognized type code and the
+  filter ID, and no filtered read occurs.  Verify that a sibling dataset in
+  the same file without the synthetic block still opens --- the failure is
   scoped to the entry, not the file.
-\item \texttt{fmt-11} (\textbf{block ordering and duplicates}): Verify
-  blocks are encoded in ascending \texttt{ext\_type} order regardless of
-  the order the library populated them, and that two DCPLs configured by
-  different call orders produce byte-identical messages.  Splice a
-  duplicate \texttt{H5O\_PLINE\_EXT\_CONFIG} block and verify the decoder
-  rejects the message as malformed rather than accepting either copy.
+\item \texttt{fmt-11} (\textbf{duplicates}): Write a second
+  \texttt{H5O\_PLINE\_EXT\_CONFIG} block in the same entry, and in a
+  separate variant two blocks of the same unassigned type, and verify the
+  decoder rejects the message as malformed in both cases: no block type,
+  recognized or not, is repeatable.  Ascending-\texttt{ext\_type} encoding
+  order becomes testable once a second block type is defined.
 \item \texttt{fmt-12} (\textbf{no name storage}): Configure deflate via
   \texttt{H5Pappend\_filter} with \texttt{level = 6} and verify the entry
   carries exactly one extension block, the configuration string --- no
@@ -675,6 +811,17 @@ pipeline message with a small helper that fixes up the entry's
   filter the same way and verify its name is in the version-2 slot,
   unchanged.  Configure deflate via raw \texttt{cd\_values} and verify
   the entry carries no blocks at all and the message is version~2.
+\item \texttt{fmt-13} (\textbf{per-type flag bits}): Set one of bits~1--7 of
+  \texttt{ext\_flags} on an \texttt{H5O\_PLINE\_EXT\_CONFIG} block and verify
+  the decoder rejects it; set the same bit on a non-critical block of an
+  unassigned type and verify it is ignored.
+\item \texttt{fmt-14} (\textbf{configuration payload rules}): Verify that a
+  zero-length \texttt{H5O\_PLINE\_EXT\_CONFIG} block is read as no string,
+  and that a payload containing a NUL byte is rejected.
+\item \texttt{fmt-15} (\textbf{unknown blocks are not copied}): Copy a
+  dataset whose entry carries an unknown non-critical block with
+  \texttt{H5Ocopy}; verify the copy keeps the configuration string and
+  omits the unknown block.
 \end{itemize}
 
 
@@ -688,30 +835,24 @@ These tests require a Parallel HDF5 build and at least two MPI ranks.
   \texttt{H5Pappend\_filter} with the same filter ID and parameter string; verify
   that the resulting \texttt{cd\_values} in the DCPL are byte-identical across ranks
   before \texttt{H5Dcreate}.
-\item \texttt{par-02} (\textbf{rank failure propagation}): Simulate a missing plugin
-  on one rank (e.g., by unsetting \texttt{HDF5\_PLUGIN\_PATH} on rank~1 only).
-  Verify that the failing rank returns \texttt{H5E\_NOFILTER} from
-  \texttt{H5Pappend\_filter} itself, per the eager-loading contract
+\item \texttt{par-02} (\textbf{rank failure propagation}): All ranks pass an
+  unrecognized key to deflate.  Verify that each rank fails locally in
+  \texttt{H5Pappend\_filter} itself, per the eager-validation contract
   (\SectionRef{sec:append-filter}: a string-configured filter is resolved
-  at \texttt{H5Pappend\_filter} time, never deferred to \texttt{H5Dcreate}),
-  and that the application can detect this and abort collectively without
-  an MPI deadlock.  A failure surfacing instead at \texttt{H5Dcreate} would
-  itself be a bug: it would mean ranks disagree about which call is
-  collective, which is exactly the divergence this test exists to catch.
-\item \texttt{par-03} (\textbf{debug-build consistency check}): In a debug build
-  (\texttt{NDEBUG} not defined), induce a rank-inconsistent DCPL (by having one rank
-  add an extra filter entry) and verify that \texttt{H5Dcreate} returns
-  \texttt{H5E\_CANTCREATE} with an informative diagnostic rather than silently
-  producing a corrupt file.
+  and validated at \texttt{H5Pappend\_filter} time, never deferred to
+  \texttt{H5Dcreate}), and that an \texttt{MPI\_Allreduce} of the per-rank
+  error flags completes without deadlock, so the application can abort
+  collectively.  Simulating a missing plugin on a single rank is deferred.
+\item \texttt{par-03} (\textbf{rank-inconsistent DCPL}): One rank configures a
+  different deflate level from the others.  Verify that the ranks'
+  \texttt{cd\_values} differ and that the collective \texttt{H5Dcreate}
+  returns, successfully or not, without deadlock.  The library does not
+  compare DCPLs across ranks; a rank-inconsistent DCPL is undefined
+  behavior.
 \item \texttt{par-04} (\textbf{built-in-only pipeline}): Create a chunked dataset using
   only built-in filters configured via the string API in a multi-rank parallel
   job; verify that the dataset can be written and read back correctly from all
   ranks.
-\item \texttt{par-05} (\textbf{per-dataset state on every rank}): With a
-  filter defining \texttt{init}/\texttt{term}, create, write collectively,
-  close, reopen, and read on all ranks; verify \texttt{init} and
-  \texttt{term} each ran once per rank per open, and that every rank's
-  chunks received that rank's state (\SectionRef{sec:filter-state}).
 \end{itemize}
 
 
@@ -725,7 +866,7 @@ These tests require a thread-safe HDF5 build (\texttt{--enable-threadsafe}).
   ($N \geq 8$) that each call \texttt{H5Pget\_filter\_params\_by\_idx} for built-in filter
   pipeline entries in a tight loop.  No data race or crash occurs.
 \item \texttt{ts-02} (\textbf{concurrent registration and param lookup}): One thread
-  calls \texttt{H5Zregister} with a new v3 plugin while other threads concurrently
+  calls \texttt{H5Zregister} with a new v4 plugin while other threads concurrently
   call \texttt{H5Pget\_filter\_params\_by\_idx} on pipeline entries that may include that
   filter.  Lookups see a consistent state (plugin absent or present);
   no partial or corrupt state.

@@ -82,7 +82,7 @@ filter names to integer IDs before calling \texttt{H5Pset\_filter2}; this
 lookup performs no dynamic library loading.
 
 \verysubsection{R8}
-Version numbering for \texttt{H5Z\_class3\_t}. The new struct carries
+Version numbering for \texttt{H5Z\_class4\_t}. The new struct carries
 \texttt{version = 2}. The dispatch logic in \texttt{H5Zregister()} is extended to a
 three-way branch (two-way under \texttt{H5\_NO\_DEPRECATED\_SYMBOLS}). The
 \texttt{H5Z\_class\_t\_vers} compatibility macro in \texttt{H5version.h} retains its default
@@ -121,8 +121,8 @@ under the grammar as a single key=value pair. See \SectionRef{sec:introspection}
 \verysubsection{R13}
 Name registry write path. There is no public API for registering name aliases
 (\texttt{H5Zregister\_name} was considered and rejected). Names enter the registry
-exclusively through built-in registration at library initialization and v3
-plugin self-registration via \texttt{H5Z\_class3\_t.name}. Introspection returns the
+exclusively through built-in registration at library initialization and v4
+plugin self-registration via \texttt{H5Z\_class4\_t.name}. Introspection returns the
 first-registered name for a given filter ID. See \SectionRef{sec:name-registry}.
 
 \verysubsection{R14}
@@ -135,7 +135,7 @@ name that was present in the earlier name-based API design. See
 \verysubsection{R15}
 \texttt{H5Z\_CLASS\_T\_VERS} and \texttt{H5Z\_class\_t\_vers} must not change. The
 existing constant \texttt{H5Z\_CLASS\_T\_VERS} (= 1) is left unchanged. A new constant
-\texttt{H5Z\_CLASS3\_T\_VERS} (= 2) is introduced for v3 structs. The
+\texttt{H5Z\_CLASS3\_T\_VERS} (= 2) is introduced for v4 structs. The
 \texttt{H5Z\_class\_t\_vers} compatibility macro in \texttt{H5version.h} retains its default
 value of~2 (mapping \texttt{H5Z\_class\_t} $\rightarrow$ \texttt{H5Z\_class2\_t}) and is NOT
 bumped to~3. See \SectionRef{sec:version-numbering}.
@@ -284,9 +284,9 @@ filter \texttt{set\_config} callbacks follow this structure. See
 \SectionRef{sec:set-config-template}.
 
 \verysubsection{R31}
-Strengthened \texttt{name} contract in \texttt{H5Z\_class3\_t}.  The
+Strengthened \texttt{name} contract in \texttt{H5Z\_class4\_t}.  The
 existing \texttt{name} field is kept (same offset, same type, no
-struct member rename) but its contract changes: in v3 it is required
+struct member rename) but its contract changes: in v4 it is required
 and must carry the filter's canonical name --- a stable, unique
 string identifier serving as both the programmatic identity and the
 human-readable label returned by \texttt{H5Pget\_filter2}.  The
@@ -300,7 +300,7 @@ validation hazard and an h5py round-trip hazard, both for no
 additional capability beyond what the pipeline-message slot already
 provides.  A separate display-only \texttt{filter\_title} field was
 also considered and rejected as redundant.  See
-\SectionRef{sec:class3-struct} and the future name-based ID lookup
+\SectionRef{sec:class4-struct} and the future name-based ID lookup
 discussion at \SectionRef{sec:future-name-lookup}.
 
 \verysubsection{R35}
@@ -321,7 +321,7 @@ See \SectionRef{sec:pline-v3}, \SectionRef{sec:pline-v3-layout}, and
 \SectionRef{sec:introspection}.
 
 \verysubsection{R36}
-\texttt{H5Pget\_filter2} semantics for v3 plugins.  For v3 plugins,
+\texttt{H5Pget\_filter2} semantics for v4 plugins.  For v4 plugins,
 \texttt{H5Pget\_filter2} returns \texttt{name} from the runtime
 registry when the plugin is loaded; otherwise it returns the name
 written into the pipeline message's name slot at filter-add time;
@@ -353,16 +353,16 @@ caching can be added transparently inside the library if ever needed.
 See \SectionRef{sec:callback-specs}.
 
 \verysubsection{R34}
-\texttt{H5Z\_class3\_t} struct layout --- embedding rejected.
+\texttt{H5Z\_class4\_t} struct layout --- embedding rejected.
 Three approaches were considered: (A)~embed \texttt{H5Z\_class2\_t} as the
-first member of \texttt{H5Z\_class3\_t}; (B)~add an optional
+first member of \texttt{H5Z\_class4\_t}; (B)~add an optional
 \texttt{H5PLget\_plugin\_version()} plugin symbol; (C)~retain a flat
 independent struct and resolve the strict-aliasing issue in
 \texttt{H5Zregister()} and \texttt{H5PL\_\_open} via \texttt{memcpy}
 through \texttt{char~*}.  The working group selected option~(C) at the
 April~23, 2026 design review.  Struct embedding was rejected because it is
 inconsistent with HDF5 versioning conventions and would make
-\texttt{H5Z\_class3\_t} depend on a deprecated type under
+\texttt{H5Z\_class4\_t} depend on a deprecated type under
 \texttt{H5\_NO\_DEPRECATED\_SYMBOLS}.  The version-query callback was
 rejected because it imposes a new per-plugin symbol and does not cover the
 \texttt{H5Zregister()} direct-registration path.
