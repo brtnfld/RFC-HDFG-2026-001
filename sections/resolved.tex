@@ -11,16 +11,16 @@
 The following items were raised during review and have been resolved.
 
 \begin{notebox}
-\textbf{Status.} This section is not currently included in the built
-document (its \texttt{\textbackslash subfile} line in
-\texttt{RFC-HDFG-2026-001.tex} is commented out): the decisions it records
-were folded into the body sections as of revision~v2, and the body is
-normative wherever the two differ.  It is retained as a decision-history
-record of what was decided and why, not as a current description of the
-design.  Entries were kept in sync with the body only through revision~v6
+\textbf{Status.} This section is a decision-history record of what was
+decided and why, not a current description of the design: the decisions it
+records were folded into the body sections as of revision~v2, and the body
+is normative wherever the two differ.  Entries were kept in sync with the
+body only through revision~v6
 and have not been maintained since; several now name functions and helpers
-that later revisions renamed or replaced.  Read it as history, and take the
-body as authoritative.
+that later revisions renamed or replaced.  Most visibly, the single-filter
+API called \texttt{H5Pset\_filter2} throughout these entries was renamed
+\texttt{H5Pappend\_filter} in revision~v2 (\SectionRef{sec:append-filter}).
+Read it as history, and take the body as authoritative.
 \end{notebox}
 
 \verysubsection{R1}
@@ -62,11 +62,25 @@ DCPL string storage. The DCPL does NOT retain the original parameter
 string. After resolution, only the standard \texttt{cd\_values}, filter ID, and flags
 are stored. Introspection functions rely on \texttt{get\_config} to reconstruct a
 human-readable string from \texttt{cd\_values}.
+\emph{Resolved differently in the body:} the internal pipeline property now
+carries a per-entry configuration string, preserved by \texttt{H5Pcopy},
+\texttt{H5Pencode}/\texttt{H5Pdecode} and \texttt{H5Ocopy}, and introspection
+returns that stored string in preference to a \texttt{get\_config}
+reconstruction.  This followed the on-disk reversal recorded in R35.
+See \SectionRef{sec:dcpl-retention}.
 
 \verysubsection{R6}
 VOL connector interaction. The string API resolves to \texttt{cd\_values}
 before the VOL connector sees the DCPL. No changes to the VOL interface are
 required. See \SectionRef{sec:thread-safety}.
+\emph{Resolved differently in the body:} the premise no longer holds for
+every filter.  A filter that sets \texttt{H5Z\_FEAT\_FILTER\_CONFIG} may be
+configured with a string and no \texttt{set\_config}, in which case the entry
+is stored with \texttt{cd\_nelmts~=~0} and the filter reads its configuration
+at execution time through the context (\SectionRef{sec:filter-ctx}); the DCPL
+the connector sees then carries the string rather than resolved
+\texttt{cd\_values}.  The conclusion stands, since the string rides in the
+pipeline property the connector already passes through.
 
 \verysubsection{R7}
 Name-based plugin discovery. Plugin loading uses the existing integer-ID
@@ -74,7 +88,7 @@ path (\texttt{H5PL}). The \texttt{H5PL\_filter\_key\_t} discriminated-union exte
 \texttt{H5Z\_check\_plugin\_load()} callback described in an earlier draft are NOT
 part of this release---they are deferred pending adoption of a name-based
 primary API. Plugin loading is always by integer ID; the name registry
-(\SectionRef{sec:name-registry}) does not trigger plugin loading.  A plugin
+(\SectionRef{sec:identity-allocation}) does not trigger plugin loading.  A plugin
 must already be registered (either as a built-in or via a prior
 \texttt{H5Zregister} / \texttt{H5PL} load) before its name appears in the
 registry.  The registry is used by \texttt{h5repack} to resolve canonical
@@ -87,7 +101,14 @@ Version numbering for \texttt{H5Z\_class4\_t}. The new struct carries
 three-way branch (two-way under \texttt{H5\_NO\_DEPRECATED\_SYMBOLS}). The
 \texttt{H5Z\_class\_t\_vers} compatibility macro in \texttt{H5version.h} retains its default
 of~2 (mapping to \texttt{H5Z\_class2\_t}); it is NOT bumped to~3 to avoid silent
-struct-size mismatches. See \SectionRef{sec:version-numbering}.
+struct-size mismatches.
+\emph{Corrected:} \texttt{H5Z\_class4\_t} carries \texttt{version~=~4}, under
+the new constant \texttt{H5Z\_CLASS\_T\_VERS\_4}, and \texttt{H5Z\_class\_t\_vers}
+defaults to~\texttt{3} (\texttt{H5Z\_class3\_t}) under the 3.0 API, with
+\texttt{4} available only as an opt-in and never the default.  The reasoning
+--- avoiding silent struct-size mismatches for code that declares the generic
+\texttt{H5Z\_class\_t} --- is unchanged.
+See \SectionRef{sec:version-numbering}.
 
 \verysubsection{R9}
 Built-in filter validation. \texttt{set\_config} callbacks for built-in
@@ -98,13 +119,17 @@ internal validation code rather than reimplementing it. See
 \verysubsection{R10}
 Error code for unsupported string config. The error
 \texttt{H5E\_UNSUPPORTED} (not a new code) is used when a filter does not implement
-\texttt{set\_config}, rather than a novel \texttt{H5E\_CANTENCODE} code. See
-\SectionRef{sec:append-filter}.
+\texttt{set\_config}, rather than a novel \texttt{H5E\_CANTENCODE} code.
+\emph{Narrowed in the body:} this applies to a filter that does not set
+\texttt{H5Z\_FEAT\_FILTER\_CONFIG}.  A flagged filter may accept a parameter
+string with no \texttt{set\_config} at all; the string is syntax-checked and
+stored with \texttt{cd\_nelmts~=~0} (\SectionRef{sec:filter-ctx}).
+See \SectionRef{sec:append-filter}.
 
 \verysubsection{R11}
 On-demand plugin loading path. Plugin loading is always by integer ID via
 the existing \texttt{H5PL} infrastructure. The name registry
-(\SectionRef{sec:name-registry}) is populated during plugin registration and
+(\SectionRef{sec:identity-allocation}) is populated during plugin registration and
 is used by \texttt{h5repack} to resolve canonical names to filter IDs; it has
 no role in triggering plugin loading.
 \texttt{H5Zfilter\_avail} (by integer ID) is the correct API for pre-validating
@@ -123,7 +148,7 @@ Name registry write path. There is no public API for registering name aliases
 (\texttt{H5Zregister\_name} was considered and rejected). Names enter the registry
 exclusively through built-in registration at library initialization and v4
 plugin self-registration via \texttt{H5Z\_class4\_t.name}. Introspection returns the
-first-registered name for a given filter ID. See \SectionRef{sec:name-registry}.
+first-registered name for a given filter ID. See \SectionRef{sec:identity-allocation}.
 
 \verysubsection{R14}
 No numeric-string disambiguation needed. \texttt{H5Pappend\_filter} takes an
@@ -138,7 +163,13 @@ existing constant \texttt{H5Z\_CLASS\_T\_VERS} (= 1) is left unchanged. A new co
 \texttt{H5Z\_CLASS3\_T\_VERS} (= 2) is introduced for v4 structs. The
 \texttt{H5Z\_class\_t\_vers} compatibility macro in \texttt{H5version.h} retains its default
 value of~2 (mapping \texttt{H5Z\_class\_t} $\rightarrow$ \texttt{H5Z\_class2\_t}) and is NOT
-bumped to~3. See \SectionRef{sec:version-numbering}.
+bumped to~3.
+\emph{Corrected:} the constant added for v4 structs is
+\texttt{H5Z\_CLASS\_T\_VERS\_4} (\texttt{=~4}), not \texttt{H5Z\_CLASS3\_T\_VERS}
+(\texttt{=~2}), and \texttt{H5Z\_class\_t\_vers} defaults to~\texttt{3} under the
+3.0 API rather than~\texttt{2}.  The invariant the entry records --- that
+\texttt{H5Z\_CLASS\_T\_VERS} itself does not change --- holds.
+See \SectionRef{sec:version-numbering}.
 
 \verysubsection{R16}
 Developer helper for plugin authors. The library provides typed accessors in
@@ -341,7 +372,13 @@ into \texttt{cd\_values}; this requires the plugin to be registered.  A
 missing plugin returns \texttt{H5E\_NOFILTER} at the call site, not at
 \texttt{H5Dcreate} time, giving earlier and more diagnosable errors.
 For Parallel HDF5, all ranks call \texttt{H5Pset\_filter2} before any
-collective \texttt{H5Dcreate}.  See \SectionRef{sec:append-filter}.
+collective \texttt{H5Dcreate}.
+\emph{Narrowed in the body:} a filter flagged \texttt{H5Z\_FEAT\_FILTER\_CONFIG}
+need not supply \texttt{set\_config}, so there may be no callback to invoke.
+The plugin must still be registered at call time for the library to see the
+flag, so the eager-load behavior and the \texttt{H5E\_NOFILTER} diagnosis are
+unchanged (\SectionRef{sec:filter-ctx}).
+See \SectionRef{sec:append-filter}.
 
 \verysubsection{R38}
 Raw-string callback interface retained.  \texttt{set\_config} receives
@@ -379,5 +416,27 @@ string, a duplicate key is almost certainly a user error; silent last-wins
 would mask it.  Detection overhead is bounded by
 \texttt{H5Z\_CONFIG\_MAX\_PARAMS}\,$=\,64$ comparisons per parse.
 See \SectionRef{sec:param-overview}.
+
+\verysubsection{R39}
+Filter execution context for string-configured filters.  Review asked for a
+capability flag so that a filter could take string parameters without forcing
+its callbacks to decode \texttt{cd\_values}.  The answer adopted is an opaque
+per-entry execution context passed to the filter callback,
+\texttt{H5Z\_filter\_ctx\_t}, together with the feature flag
+\texttt{H5Z\_FEAT\_FILTER\_CONFIG}: a filter that opts in reads its parsed
+configuration directly with \texttt{H5Zctx\_get\_config} --- parsed once per
+open pipeline, not per chunk --- and need not use \texttt{cd\_values} at all.
+A context was chosen over a plain configuration argument because other
+per-entry data needs the same route to the callback: RFC-HDFG-2026-003
+defines \texttt{H5Zctx\_get\_blob} on this context, and per-dataset state and
+the unfiltered chunk size would follow as further accessors.  Each addition is
+then a new accessor rather than a new class version or another
+\texttt{H5Z\_func2\_t} signature, which is simplest to settle while
+\texttt{H5Z\_class4\_t} is unreleased.  The cost is that an entry of a flagged
+filter carrying a string is \emph{configuration-required}: its data cannot be
+decoded without the string, so it is written in the critical block type
+\texttt{H5O\_PLINE\_EXT\_CONFIG\_REQUIRED} (\texttt{0x0003}) and a non-C reader
+needs a TOML parser to read it.
+See \SectionRef{sec:filter-ctx}.
 
 \end{document}
